@@ -105,6 +105,16 @@ input[type="text"], input[type="password"], input[type="number"], select {
   border-radius: 7px; padding: 7px 9px; font-family: var(--mono); font-size: 12.5px;
   transition: border-color .15s, box-shadow .15s;
 }
+textarea {
+  width: 100%; background: #0d1116; border: 1px solid var(--line); color: var(--text);
+  border-radius: 7px; padding: 8px 9px; font-family: var(--mono); font-size: 11.5px;
+  line-height: 1.5; resize: vertical; min-height: 74px;
+  transition: border-color .15s, box-shadow .15s;
+}
+textarea::placeholder { color: var(--faint); }
+textarea:focus {
+  outline: none; border-color: #46566a; box-shadow: 0 0 0 2px rgba(232,185,106,.1);
+}
 input::placeholder { color: var(--faint); }
 input:disabled { opacity: .4; cursor: not-allowed; }
 input:focus, select:focus {
@@ -122,6 +132,7 @@ select { cursor: pointer; }
 .checkline { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); cursor: pointer; }
 .checkline input { accent-color: var(--accent); }
 .hint { margin-top: 8px; font-size: 11.5px; color: var(--faint); line-height: 1.45; }
+.hint.bad { color: #f1aeb2; }
 .hint code { color: var(--accent); }
 
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; margin-bottom: 10px; }
@@ -260,6 +271,8 @@ td.preview.failed { color: #e79a9f; }
 .status-run::before { content: "●"; animation: pulse 1s ease-in-out infinite; display: inline-block; margin-right: 4px; }
 .status-wait { color: var(--faint); font-family: var(--mono); font-size: 11px; }
 .status-wait::before { content: "○"; display: inline-block; margin-right: 4px; }
+.status-skip { color: var(--faint); font-family: var(--mono); font-size: 11px; }
+.status-skip::before { content: "–"; display: inline-block; margin-right: 4px; }
 @keyframes pulse { 50% { opacity: .25; } }
 .level-tag { font-size: 10.5px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; white-space: nowrap; }
 .empty-row td { color: var(--faint); text-align: center; padding: 26px 10px; font-size: 12px; }
@@ -355,6 +368,18 @@ td.preview.failed { color: #e79a9f; }
 
       <section class="group">
         <div class="group-head">
+          <h2>Test suite</h2>
+          <div class="minilinks">
+            <button type="button" id="suite-example">example</button>
+            <button type="button" id="suite-clear">clear</button>
+          </div>
+        </div>
+        <textarea id="suite" rows="4" spellcheck="false" placeholder="burst total=20 name=warmup&#10;paced total=60 concurrency=4 name=saturation&#10;realistic total=80 duration=45 shape=spiky name=spike"></textarea>
+        <p class="hint" id="suite-hint">Optional. One test per line: mode plus overrides (total, concurrency, duration, shape, levels, mix, stream). Leave blank to run the single test above.</p>
+      </section>
+
+      <section class="group">
+        <div class="group-head">
           <h2>Prompt mix</h2>
           <select id="mix" aria-label="Prompt mix" style="width:auto;padding:3px 6px;font-size:11px">
             <option value="realistic" selected>realistic</option>
@@ -405,6 +430,7 @@ td.preview.failed { color: #e79a9f; }
 
     <div class="progress"><div id="progress-fill" class="progress-fill"></div></div>
     <div class="traffic-note" id="traffic-note" hidden></div>
+    <div class="traffic-note" id="suite-note" hidden></div>
 
     <div class="charts">
       <figure class="chart-card">
@@ -426,6 +452,7 @@ td.preview.failed { color: #e79a9f; }
           <button class="tab active" data-tab="requests" role="tab" aria-selected="true">Requests</button>
           <button class="tab" data-tab="models" role="tab" aria-selected="false">By model</button>
           <button class="tab" data-tab="levels" role="tab" aria-selected="false">By level</button>
+          <button class="tab" data-tab="suite" role="tab" aria-selected="false" hidden>Tests</button>
         </div>
         <div class="exports">
           <button id="export-json" type="button" class="btn ghost small" disabled>JSON</button>
@@ -436,6 +463,7 @@ td.preview.failed { color: #e79a9f; }
       <div class="table-wrap" id="tab-requests"></div>
       <div class="table-wrap" id="tab-models" hidden></div>
       <div class="table-wrap" id="tab-levels" hidden></div>
+      <div class="table-wrap" id="tab-suite" hidden></div>
     </div>
   </section>
 </main>
@@ -469,6 +497,8 @@ const state = {
   runModels: [],
   plan: [],
   arrivals: [],
+  suite: null,
+  activeTest: null,
   tab: 'requests',
   sseOpen: false,
   chartPoints: [],
@@ -696,6 +726,306 @@ function applyDispatchUI() {
     hint.textContent = `Burst: all ${total} requests start at the same moment.`;
   }
   renderModeLabels();
+  updateSuiteHint();
+}
+
+// -- test suites -------------------------------------------------------
+const SUITE_MODES = ['burst', 'paced', 'realistic'];
+const SUITE_KEYS = {
+  name: 'name', test: 'name', label: 'name',
+  mode: 'mode',
+  total: 'total', requests: 'total', request: 'total', n: 'total',
+  concurrency: 'concurrency', conc: 'concurrency', workers: 'concurrency',
+  duration: 'duration', seconds: 'duration', secs: 'duration', time: 'duration',
+  shape: 'shape', traffic: 'shape',
+  levels: 'levels', level: 'levels',
+  models: 'models', model: 'models',
+  mix: 'mix',
+  assignment: 'assignment', routing: 'assignment',
+  stream: 'stream',
+  timeout: 'timeout',
+  'max-tokens': 'max_tokens', maxtokens: 'max_tokens',
+};
+
+function tokenizeSuiteLine(line) {
+  const tokens = [];
+  let current = '';
+  let quote = null;
+  for (const ch of line) {
+    if (quote) {
+      if (ch === quote) quote = null;
+      else current += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (/\s/.test(ch)) {
+      if (current) { tokens.push(current); current = ''; }
+    } else {
+      current += ch;
+    }
+  }
+  if (quote) throw new Error('unterminated quote');
+  if (current) tokens.push(current);
+  return tokens;
+}
+
+function suiteLevelMap() {
+  const map = new Map();
+  (state.cfg ? state.cfg.levels : []).forEach((level) => {
+    map.set(level.id.toLowerCase(), level.id);
+    map.set(level.label.toLowerCase(), level.id);
+  });
+  map.set('coding', 'code');
+  map.set('background', 'code');
+  map.set('programming', 'code');
+  map.set('long-input', 'context');
+  map.set('longinput', 'context');
+  return map;
+}
+
+function resolveSuiteLevels(raw) {
+  const map = suiteLevelMap();
+  const ids = String(raw).split(/[,+\s]+/).filter(Boolean).map((name) => {
+    const id = map.get(name.toLowerCase());
+    if (!id) throw new Error(`unknown level "${name}" (use ${[...new Set(map.values())].join(', ')})`);
+    return id;
+  });
+  if (!ids.length) throw new Error('levels cannot be empty');
+  return [...new Set(ids)];
+}
+
+function resolveSuiteModels(rawTokens) {
+  const available = state.cfg ? state.cfg.models : [];
+  const resolved = rawTokens.map((token) => {
+    const name = String(token).trim();
+    if (!name) throw new Error('models cannot be empty');
+    if (/^\d+$/.test(name)) {
+      const index = Number(name);
+      if (index >= 1 && index <= available.length) return available[index - 1];
+      throw new Error(`model index ${index} is out of range (1-${available.length})`);
+    }
+    const lower = name.toLowerCase();
+    const exact = available.find((model) => model.toLowerCase() === lower);
+    if (exact) return exact;
+    const matches = available.filter((model) =>
+      model.toLowerCase().includes(lower) || shortModel(model).toLowerCase().includes(lower));
+    if (matches.length === 1) return matches[0];
+    if (matches.length > 1) throw new Error(`model "${name}" matches ${matches.length} models`);
+    throw new Error(`unknown model "${name}"`);
+  });
+  return [...new Set(resolved)];
+}
+
+function suiteBool(raw) {
+  const lower = String(raw).toLowerCase();
+  if (['1', 'true', 'yes', 'on'].includes(lower)) return true;
+  if (['0', 'false', 'no', 'off'].includes(lower)) return false;
+  throw new Error(`expected true/false, got "${raw}"`);
+}
+
+function suiteNumber(key, raw, integer) {
+  const number = Number(raw);
+  if (!Number.isFinite(number) || number <= 0) throw new Error(`${key} must be a positive number`);
+  if (integer && !Number.isInteger(number)) throw new Error(`${key} must be a whole number`);
+  return number;
+}
+
+function applySuiteValue(test, rawKey, rawValue) {
+  const key = SUITE_KEYS[String(rawKey).toLowerCase().replace(/_/g, '-')];
+  if (!key) throw new Error(`unknown option "${rawKey}"`);
+  const value = String(rawValue).trim();
+  if (!value) throw new Error(`missing value for ${rawKey}`);
+  switch (key) {
+    case 'name':
+      test.name = value.slice(0, 80);
+      break;
+    case 'mode': {
+      const mode = value.toLowerCase();
+      if (!SUITE_MODES.includes(mode)) throw new Error(`unknown mode "${value}"`);
+      test.mode = mode;
+      break;
+    }
+    case 'total':
+    case 'concurrency':
+    case 'timeout':
+      test[key] = suiteNumber(key, value, true);
+      break;
+    case 'duration':
+      test[key] = suiteNumber(key, value, false);
+      break;
+    case 'max_tokens':
+      test[key] = suiteNumber('max_tokens', value, true);
+      break;
+    case 'shape': {
+      const shape = value.toLowerCase();
+      if (!['calm', 'mixed', 'spiky'].includes(shape)) throw new Error(`unknown shape "${value}"`);
+      test.shape = shape;
+      break;
+    }
+    case 'mix': {
+      const mix = value.toLowerCase();
+      if (!['realistic', 'balanced', 'equal'].includes(mix)) throw new Error(`unknown mix "${value}"`);
+      test.mix = mix;
+      break;
+    }
+    case 'assignment': {
+      const assignment = value.toLowerCase().replace('_', '-');
+      if (!['round-robin', 'random'].includes(assignment)) throw new Error(`unknown routing "${value}"`);
+      test.assignment = assignment;
+      break;
+    }
+    case 'stream':
+      test.stream = suiteBool(value);
+      break;
+    case 'levels':
+      test.levels = resolveSuiteLevels(value);
+      break;
+    case 'models':
+      test.models = resolveSuiteModels(value.split(','));
+      break;
+  }
+}
+
+function parseSuiteLine(line) {
+  const tokens = tokenizeSuiteLine(line);
+  const test = {};
+  let mode = null;
+  for (const token of tokens) {
+    const eq = token.indexOf('=');
+    if (eq === -1) {
+      const lower = token.toLowerCase();
+      if (SUITE_MODES.includes(lower) && !mode) {
+        mode = lower;
+        continue;
+      }
+      throw new Error(`unexpected "${token}" (use key=value)`);
+    }
+    applySuiteValue(test, token.slice(0, eq), token.slice(eq + 1));
+  }
+  if (mode) test.mode = mode;
+  return test;
+}
+
+function normalizeJsonTest(item, index) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) {
+    throw new Error(`test ${index + 1}: expected an object`);
+  }
+  const test = {};
+  if (item.name || item.test || item.label) {
+    test.name = String(item.name || item.test || item.label).slice(0, 80);
+  }
+  SUITE_MODES.forEach((mode) => {
+    if (String(item.mode || '').toLowerCase() === mode) test.mode = mode;
+  });
+  for (const key of ['total', 'concurrency', 'duration', 'timeout', 'max_tokens', 'stream']) {
+    if (item[key] !== undefined && item[key] !== null) test[key] = item[key];
+  }
+  if (item.requests !== undefined && test.total === undefined) test.total = item.requests;
+  for (const key of ['shape', 'mix', 'assignment']) {
+    if (item[key] !== undefined) test[key] = String(item[key]).toLowerCase();
+  }
+  if (item.levels !== undefined) {
+    test.levels = resolveSuiteLevels(Array.isArray(item.levels) ? item.levels.join(',') : item.levels);
+  }
+  if (item.models !== undefined) {
+    test.models = resolveSuiteModels(Array.isArray(item.models) ? item.models : String(item.models).split(','));
+  }
+  return test;
+}
+
+function parseSuiteText(text) {
+  const trimmed = String(text || '').trim();
+  if (!trimmed) return [];
+  if (trimmed.startsWith('[')) {
+    let parsed;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (error) {
+      throw new Error('suite JSON: ' + error.message);
+    }
+    if (!Array.isArray(parsed)) throw new Error('suite JSON must be an array of test objects');
+    return parsed.map((item, index) => normalizeJsonTest(item, index));
+  }
+  const tests = [];
+  String(text).split(/\r?\n/).forEach((rawLine, index) => {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) return;
+    try {
+      tests.push(parseSuiteLine(line));
+    } catch (error) {
+      throw new Error(`line ${index + 1}: ${error.message}`);
+    }
+  });
+  return tests;
+}
+
+function defaultTestName(test, index) {
+  const mode = test.mode || 'burst';
+  const total = test.total ?? '?';
+  if (mode === 'realistic') {
+    return `realistic ${total} / ${test.duration ?? '?'}s ${test.shape || 'mixed'}`;
+  }
+  if (mode === 'paced') return `paced ${total} c${test.concurrency ?? '?'}`;
+  return `burst ${total}`;
+}
+
+function describeSuiteTest(test) {
+  if (test.name) return test.name;
+  return defaultTestName({
+    ...test,
+    total: test.total ?? clampInt($('#total').value, 1, 500, 50),
+    duration: test.duration ?? clampInt($('#duration').value, 5, 600, 60),
+    concurrency: test.concurrency ?? clampInt($('#concurrency').value, 1, 500, 5),
+    shape: test.shape ?? $('#shape').value,
+    mode: test.mode || currentMode(),
+  });
+}
+
+function mergeSuiteTest(config, override, index) {
+  const merged = { ...config, ...override };
+  merged.mode = override.mode || config.mode;
+  if (merged.mode === 'paced') {
+    if (override.concurrency === undefined) {
+      merged.concurrency = clampInt($('#concurrency').value, 1, merged.total, 5);
+    }
+  } else {
+    merged.concurrency = 0;
+  }
+  if (merged.mode === 'realistic') {
+    if (override.duration === undefined) {
+      merged.duration = clampInt($('#duration').value, 5, 600, 60);
+    }
+    if (override.shape === undefined) merged.shape = $('#shape').value;
+  } else {
+    merged.duration = 0;
+  }
+  merged.name = override.name || defaultTestName(merged, index);
+  return merged;
+}
+
+function updateSuiteHint() {
+  const hint = $('#suite-hint');
+  const runBtn = $('#run-btn');
+  const raw = $('#suite').value;
+  hint.classList.remove('bad');
+  runBtn.textContent = 'Run test';
+  if (!raw.trim()) {
+    hint.textContent = 'Optional. One test per line: mode plus overrides (total, concurrency, duration, shape, levels, mix, stream). Leave blank to run the single test above.';
+    return;
+  }
+  try {
+    const tests = parseSuiteText(raw);
+    if (!tests.length) {
+      hint.textContent = 'No tests found. Add one test per line, or clear the box to run the single test above.';
+      return;
+    }
+    runBtn.textContent = `Run ${tests.length} ${tests.length === 1 ? 'test' : 'tests'}`;
+    const names = tests.slice(0, 4).map(describeSuiteTest).join(' \u00b7 ');
+    const more = tests.length > 4 ? ` +${tests.length - 4} more` : '';
+    hint.textContent = `${tests.length} test${tests.length === 1 ? '' : 's'} ready \u00b7 ${names}${more}`;
+  } catch (error) {
+    hint.classList.add('bad');
+    hint.textContent = error.message;
+  }
 }
 
 function saveSettings() {
@@ -717,6 +1047,7 @@ function saveSettings() {
       timeout: $('#timeout').value,
       maxTokens: $('#max-tokens').value,
       stream: $('#stream').checked,
+      suite: $('#suite').value,
     };
     localStorage.setItem(STORE_KEY, JSON.stringify(data));
   } catch {
@@ -763,6 +1094,7 @@ function loadSettings() {
   if (saved.timeout) $('#timeout').value = saved.timeout;
   if (saved.maxTokens) $('#max-tokens').value = saved.maxTokens;
   if (saved.stream) $('#stream').checked = true;
+  if (typeof saved.suite === 'string') $('#suite').value = saved.suite;
 }
 
 function bindEvents() {
@@ -809,6 +1141,24 @@ function bindEvents() {
   });
   $('#total').addEventListener('input', applyDispatchUI);
   $('#concurrency').addEventListener('input', applyDispatchUI);
+  $('#suite').addEventListener('input', () => {
+    updateSuiteHint();
+    saveSettings();
+  });
+  $('#suite-example').addEventListener('click', () => {
+    $('#suite').value = [
+      'burst total=20 name=warmup',
+      'paced total=60 concurrency=4 name=saturation',
+      'realistic total=80 duration=45 shape=spiky name=spike',
+    ].join('\n');
+    updateSuiteHint();
+    saveSettings();
+  });
+  $('#suite-clear').addEventListener('click', () => {
+    $('#suite').value = '';
+    updateSuiteHint();
+    saveSettings();
+  });
   $('#base-url').addEventListener('input', () => {
     updateEndpointLabel();
     saveSettings();
@@ -830,7 +1180,7 @@ function bindEvents() {
         item.classList.toggle('active', active);
         item.setAttribute('aria-selected', String(active));
       });
-      ['requests', 'models', 'levels'].forEach((name) => {
+      ['requests', 'models', 'levels', 'suite'].forEach((name) => {
         $('#tab-' + name).hidden = name !== state.tab;
       });
       renderTables();
@@ -902,6 +1252,10 @@ function mergeState(snapshot) {
     state.plan = [];
     state.arrivals = [];
   }
+  if (snapshot.suite && snapshot.suite.id) {
+    state.suite = snapshot.suite;
+  }
+  state.activeTest = snapshot.test || state.activeTest;
   state.mode = snapshot.mode || (snapshot.concurrency === 0 ? 'burst' : 'paced');
   state.duration = snapshot.duration || 0;
   state.shape = snapshot.shape || 'mixed';
@@ -913,8 +1267,8 @@ function mergeState(snapshot) {
   state.stream = Boolean(snapshot.stream);
   state.startedAt = snapshot.started_at || state.startedAt;
   state.finishedAt = snapshot.finished_at || 0;
-  state.running = Boolean(snapshot.running);
-  state.cancelled = Boolean(snapshot.cancelled);
+  state.running = Boolean(snapshot.running) || Boolean(state.suite && state.suite.running);
+  state.cancelled = Boolean(snapshot.cancelled) || Boolean(state.suite && state.suite.cancelled);
 
   for (const result of snapshot.results || []) {
     if (!state.seen.has(result.id)) {
@@ -925,10 +1279,23 @@ function mergeState(snapshot) {
   state.inflight.clear();
   for (const item of snapshot.inflight || []) state.inflight.set(item.id, item);
 
-  if (state.running) {
+  if (state.suite && state.suite.running) {
+    if (snapshot.running) {
+      const test = state.activeTest;
+      setStatus('running', test ? `test ${test.index + 1}/${test.total}` : 'running');
+    } else {
+      setStatus('running', 'next test\u2026');
+    }
+    startTick();
+  } else if (state.running) {
     const label = state.mode === 'realistic' ? 'realistic' : state.mode === 'burst' ? 'burst' : 'running';
     setStatus('running', label);
     startTick();
+  } else if (state.suite && state.suite.id) {
+    const failed = (state.suite.runs || []).reduce((sum, run) => sum + (run.failed || 0), 0);
+    setStatus(state.suite.cancelled ? 'cancelled' : 'done',
+      state.suite.cancelled ? 'suite cancelled' : failed ? `suite done \u00b7 ${failed} failed` : 'suite done');
+    stopTick();
   } else if (state.results.length || snapshot.total) {
     const failed = state.results.filter((result) => !result.ok).length;
     setStatus(state.cancelled ? 'cancelled' : 'done',
@@ -940,6 +1307,62 @@ function mergeState(snapshot) {
 
 function handleEvent(event) {
   switch (event.type) {
+    case 'suite_started': {
+      state.suite = {
+        id: event.suite_id,
+        running: true,
+        cancelled: false,
+        index: -1,
+        total: event.total,
+        started_at: event.started_at || Date.now() / 1000,
+        finished_at: 0,
+        tests: event.tests || [],
+        runs: [],
+      };
+      state.activeTest = null;
+      state.expecting = false;
+      state.running = true;
+      state.cancelled = false;
+      state.runId = null;
+      state.results = [];
+      state.seen.clear();
+      state.inflight.clear();
+      state.plan = [];
+      state.arrivals = [];
+      setStatus('running', `suite 0/${event.total}`);
+      startTick();
+      scheduleRender(true);
+      break;
+    }
+    case 'suite_test_finished': {
+      if (!state.suite) return;
+      const runs = (state.suite.runs || []).filter((run) => run.index !== event.index);
+      runs.push(event);
+      runs.sort((a, b) => a.index - b.index);
+      state.suite.runs = runs;
+      scheduleRender(true);
+      break;
+    }
+    case 'suite_finished': {
+      if (state.suite && state.suite.id && event.suite_id !== state.suite.id) return;
+      if (state.suite) {
+        state.suite = {
+          ...state.suite,
+          running: false,
+          cancelled: Boolean(event.cancelled),
+          finished_at: event.finished_at || Date.now() / 1000,
+          runs: event.runs || state.suite.runs,
+        };
+      }
+      state.running = false;
+      state.cancelled = Boolean(event.cancelled);
+      const failed = (event.runs || []).reduce((sum, run) => sum + (run.failed || 0), 0);
+      setStatus(event.cancelled ? 'cancelled' : 'done',
+        event.cancelled ? 'suite cancelled' : failed ? `suite done \u00b7 ${failed} failed` : 'suite done');
+      stopTick();
+      scheduleRender(true);
+      break;
+    }
     case 'run_started': {
       state.runId = event.run_id;
       state.expecting = false;
@@ -956,12 +1379,24 @@ function handleEvent(event) {
       state.stream = Boolean(event.stream);
       state.startedAt = event.started_at || Date.now() / 1000;
       state.finishedAt = 0;
+      state.activeTest = event.test || (state.suite ? state.activeTest : null);
+      if (state.suite && event.test) {
+        state.suite = {
+          ...state.suite,
+          running: true,
+          index: event.test.index,
+          total: event.test.total,
+          cancelled: false,
+        };
+      }
       state.results = [];
       state.seen.clear();
       state.inflight.clear();
       state.runModels = event.models || [];
       clearError();
-      const label = state.mode === 'realistic' ? 'realistic' : state.mode === 'burst' ? 'burst' : 'running';
+      const label = event.test
+        ? `test ${event.test.index + 1}/${event.test.total}`
+        : state.mode === 'realistic' ? 'realistic' : state.mode === 'burst' ? 'burst' : 'running';
       setStatus('running', label);
       startTick();
       scheduleRender(true);
@@ -1008,10 +1443,14 @@ function handleEvent(event) {
       const failed = state.results.filter((result) => !result.ok).length;
       if (event.cancelled) {
         setStatus('cancelled', 'cancelled');
+        stopTick();
+      } else if (state.suite && state.suite.running) {
+        setStatus('running', 'next test\u2026');
+        startTick();
       } else {
         setStatus('done', failed ? `done \u00b7 ${failed} failed` : 'done');
+        stopTick();
       }
-      stopTick();
       scheduleRender(true);
       break;
     }
@@ -1037,6 +1476,8 @@ function resetDisplay() {
   state.runModels = [];
   state.plan = [];
   state.arrivals = [];
+  state.suite = null;
+  state.activeTest = null;
   state.chartPoints = [];
   state.latencyGeom = null;
   stopTick();
@@ -1100,24 +1541,65 @@ async function startRun(probe) {
   const config = collectConfig(probe);
   if (!config) return;
 
+  let tests = [];
+  if (!probe) {
+    try {
+      const overrides = parseSuiteText($('#suite').value);
+      tests = overrides.map((override, index) => mergeSuiteTest(config, override, index));
+    } catch (error) {
+      showError(error.message || String(error));
+      updateSuiteHint();
+      return;
+    }
+  }
+  const isSuite = tests.length > 0;
+  const payload = isSuite ? { ...config, tests } : config;
+
   resetDisplay();
   state.expecting = true;
   state.mode = config.mode;
   state.duration = config.duration;
   state.shape = config.shape;
   state.total = config.total;
-  setStatus('starting', 'starting\u2026');
+  if (isSuite) {
+    state.suite = {
+      id: null,
+      running: true,
+      cancelled: false,
+      index: -1,
+      total: tests.length,
+      started_at: Date.now() / 1000,
+      finished_at: 0,
+      tests: tests.map((test, index) => ({
+        index,
+        total: tests.length,
+        name: test.name,
+        mode: test.mode,
+        requests: test.total,
+        concurrency: test.concurrency,
+        duration: test.duration,
+        shape: test.shape,
+        levels: test.levels,
+        stream: test.stream,
+      })),
+      runs: [],
+    };
+    state.activeTest = null;
+    setStatus('starting', `suite 0/${tests.length}`);
+  } else {
+    setStatus('starting', 'starting\u2026');
+  }
   scheduleRender(true);
 
-  let payload;
+  let body;
   try {
     const response = await fetch('/api/start', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(config),
+      body: JSON.stringify(payload),
     });
-    payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(payload.error || 'HTTP ' + response.status);
+    body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error || 'HTTP ' + response.status);
   } catch (error) {
     state.expecting = false;
     resetDisplay();
@@ -1128,14 +1610,22 @@ async function startRun(probe) {
   }
 
   state.expecting = false;
-  state.runId = payload.run_id;
-  if (!state.running) {
+  if (body.suite_id) {
+    state.suite = { ...state.suite, id: body.suite_id };
     state.running = true;
     state.startedAt = Date.now() / 1000;
-    state.total = payload.total || state.total;
-    const label = state.mode === 'realistic' ? 'realistic' : state.mode === 'burst' ? 'burst' : 'running';
-    setStatus('running', label);
+    setStatus('running', `suite 0/${body.tests}`);
     startTick();
+  } else {
+    state.runId = body.run_id;
+    if (!state.running) {
+      state.running = true;
+      state.startedAt = Date.now() / 1000;
+      state.total = body.total || state.total;
+      const label = state.mode === 'realistic' ? 'realistic' : state.mode === 'burst' ? 'burst' : 'running';
+      setStatus('running', label);
+      startTick();
+    }
   }
   saveSettings();
   scheduleRender(true);
@@ -1205,6 +1695,7 @@ function render(withTables) {
   renderProgress();
   renderModeLabels();
   renderTrafficNote();
+  renderSuiteNote();
   renderLegend();
   renderCharts();
   if (withTables) {
@@ -1260,9 +1751,58 @@ function renderStats() {
 
 function renderProgress() {
   const fill = $('#progress-fill');
-  const ratio = state.total ? Math.min(1, state.results.length / state.total) : 0;
+  let ratio;
+  if (state.suite && state.suite.id) {
+    const finished = (state.suite.runs || []).length;
+    const current = state.total ? Math.min(1, state.results.length / state.total) : 0;
+    ratio = state.suite.total ? Math.min(1, (finished + current) / state.suite.total) : 0;
+  } else {
+    ratio = state.total ? Math.min(1, state.results.length / state.total) : 0;
+  }
   fill.style.width = (ratio * 100).toFixed(2) + '%';
   fill.classList.toggle('cancelled', state.cancelled);
+}
+
+function renderSuiteNote() {
+  const note = $('#suite-note');
+  const tab = $('.tab[data-tab="suite"]');
+  const suite = state.suite;
+  if (!suite || !suite.id) {
+    note.hidden = true;
+    note.textContent = '';
+    if (tab) tab.hidden = true;
+    if (state.tab === 'suite') {
+      state.tab = 'requests';
+      $$('.tab').forEach((item) => {
+        const active = item.dataset.tab === 'requests';
+        item.classList.toggle('active', active);
+        item.setAttribute('aria-selected', String(active));
+      });
+      $('#tab-requests').hidden = false;
+      $('#tab-suite').hidden = true;
+    }
+    return;
+  }
+  if (tab) tab.hidden = false;
+  const runs = suite.runs || [];
+  const done = runs.filter((run) => run.status === 'done').length;
+  const failed = runs.reduce((sum, run) => sum + (run.failed || 0), 0);
+  const skipped = runs.filter((run) => run.status === 'skipped').length;
+  const index = suite.index >= 0 ? suite.index + 1 : Math.min(done + 1, suite.total);
+  const active = state.activeTest;
+  const parts = ['<b>suite</b>'];
+  if (suite.running) {
+    parts.push(`${Math.min(index, suite.total)}/${suite.total}`);
+    if (active && active.name) parts.push(esc(active.name));
+  } else {
+    parts.push(`${suite.total} test${suite.total === 1 ? '' : 's'}`);
+    parts.push(suite.cancelled ? 'cancelled' : 'complete');
+  }
+  if (done) parts.push(`${done} done`);
+  if (failed) parts.push(`<span class="next">${failed} failed</span>`);
+  if (skipped) parts.push(`${skipped} skipped`);
+  note.innerHTML = parts.join('<span>\u00b7</span>');
+  note.hidden = false;
 }
 
 function renderLegend() {
@@ -1290,9 +1830,66 @@ function renderTables() {
     $('#tab-requests').innerHTML = requestsTable();
   } else if (state.tab === 'models') {
     $('#tab-models').innerHTML = groupsTable('model');
+  } else if (state.tab === 'suite') {
+    $('#tab-suite').innerHTML = suiteTable();
   } else {
     $('#tab-levels').innerHTML = groupsTable('level');
   }
+}
+
+function suiteTable() {
+  const suite = state.suite;
+  if (!suite) return '<p class="hint" style="padding:16px 12px">No suite has run yet.</p>';
+  const runs = new Map((suite.runs || []).map((run) => [run.index, run]));
+  const tests = suite.tests && suite.tests.length
+    ? suite.tests
+    : (suite.runs || []).map((run) => ({ index: run.index, name: run.name, mode: run.mode }));
+  const rows = tests.map((test, position) => {
+    const index = test.index ?? position;
+    const run = runs.get(index);
+    const current = suite.running && suite.index === index;
+    let status;
+    if (run) {
+      if (run.status === 'skipped') status = '<span class="status-skip">skipped</span>';
+      else if (run.status === 'cancelled') status = '<span class="status-bad">cancelled</span>';
+      else if (run.failed) status = `<span class="status-bad">${run.failed} failed</span>`;
+      else status = '<span class="status-ok">done</span>';
+    } else if (current) {
+      status = '<span class="status-run">running</span>';
+    } else {
+      status = '<span class="status-wait">queued</span>';
+    }
+    const failed = run ? run.failed : null;
+    const name = run ? run.name : test.name;
+    const mode = run ? run.mode : test.mode;
+    const requests = run ? run.total : test.requests;
+    return `
+      <tr>
+        <td class="num">${index + 1}</td>
+        <td class="model-cell">${esc(name || '\u2014')}</td>
+        <td><span class="level-tag">${esc(mode || '\u2014')}</span></td>
+        <td class="num">${requests ?? '\u2014'}</td>
+        <td class="num">${run ? run.ok : '\u2014'}</td>
+        <td class="num">${failed === null ? '\u2014' : failed}</td>
+        <td class="num">${run ? fmtMs(run.p50_ms) : '\u2014'}</td>
+        <td class="num">${run ? fmtMs(run.p95_ms) : '\u2014'}</td>
+        <td class="num">${run && run.duration_ms !== null ? fmtSeconds(run.duration_ms / 1000) : '\u2014'}</td>
+        <td>${status}</td>
+      </tr>`;
+  });
+  const totalFailed = (suite.runs || []).reduce((sum, run) => sum + (run.failed || 0), 0);
+  const totalOk = (suite.runs || []).reduce((sum, run) => sum + (run.ok || 0), 0);
+  return `
+    <table>
+      <thead>
+        <tr>
+          <th>#</th><th>Test</th><th>Mode</th><th>Requests</th>
+          <th>OK</th><th>Failed</th><th>p50</th><th>p95</th><th>Duration</th><th>Status</th>
+        </tr>
+      </thead>
+      <tbody>${rows.join('')}</tbody>
+    </table>
+    <p class="hint" style="padding: 10px 12px 2px">${(suite.runs || []).length}/${suite.total} finished \u00b7 ${totalOk} ok \u00b7 ${totalFailed} failed</p>`;
 }
 
 function requestsTable() {
@@ -1755,14 +2352,25 @@ function exportJson() {
     models: state.runModels,
     levels: $$('#levels .chip[aria-pressed="true"]').map((chip) => chip.dataset.level),
     results: state.results,
+    suite: state.suite
+      ? {
+          id: state.suite.id,
+          started_at: state.suite.started_at,
+          finished_at: state.suite.finished_at,
+          cancelled: state.suite.cancelled,
+          tests: state.suite.tests,
+          runs: state.suite.runs,
+        }
+      : null,
   };
   download(exportName('json'), JSON.stringify(payload, null, 2), 'application/json');
 }
 
 const CSV_COLUMNS = [
-  'seq', 'id', 'model', 'model_served', 'level', 'arrival_at', 'ok', 'status', 'latency_ms',
-  'ttft_ms', 'prompt_tokens', 'completion_tokens', 'total_tokens', 'tokens_per_s',
-  'tokens_estimated', 'error', 'request_id', 'started_at', 'finished_at', 'preview',
+  'seq', 'id', 'test_index', 'test_name', 'model', 'model_served', 'level', 'arrival_at',
+  'ok', 'status', 'latency_ms', 'ttft_ms', 'prompt_tokens', 'completion_tokens',
+  'total_tokens', 'tokens_per_s', 'tokens_estimated', 'error', 'request_id', 'started_at',
+  'finished_at', 'preview',
 ];
 
 function csvCell(value) {

@@ -50,6 +50,61 @@ most heavily and adds a steady share of coding / background work. `balanced`
 uses the classic 40/30/20/10 weights, and `equal` gives every selected level the
 same chance.
 
+## Test suites
+
+The **Test suite** box takes one test per line, so several runs can be queued
+without touching the controls between them. Each line is a dispatch mode plus
+optional `key=value` overrides; anything you leave out comes from the current
+form. Blank lines and lines starting with `#` are ignored.
+
+```text
+# warm up, then saturate, then try a spike
+burst total=20 name=warmup
+paced total=60 concurrency=4 name=saturation
+realistic total=80 duration=45 shape=spiky name=spike
+```
+
+Supported keys (aliases in parentheses):
+
+| Key | Meaning |
+| --- | --- |
+| `name` (`test`, `label`) | Label shown in the Tests tab and exports |
+| `mode` | `burst`, `paced` or `realistic` (can also be the first word) |
+| `total` (`requests`, `n`) | Number of requests, 1-500 |
+| `concurrency` (`conc`) | Paced in-flight limit; ignored by burst/realistic |
+| `duration` (`seconds`) | Realistic run window in seconds |
+| `shape` (`traffic`) | `calm`, `mixed` or `spiky` |
+| `levels` (`level`) | Comma/space list, e.g. `trivial,short,coding` |
+| `models` (`model`) | Comma list of names, substrings or 1-based indexes |
+| `mix` | `realistic`, `balanced` or `equal` |
+| `assignment` (`routing`) | `round-robin` or `random` |
+| `stream` | `true`/`false` for streamed responses and TTFT |
+| `max_tokens` | Per-test completion cap |
+| `timeout` | Per-request timeout in seconds |
+
+The same list can be supplied as JSON when the box starts with `[`, which is
+convenient for scripts and agents:
+
+```json
+[
+  {"name": "warmup", "mode": "burst", "total": 20},
+  {"name": "saturation", "mode": "paced", "concurrency": 4, "total": 60},
+  {"name": "spike", "mode": "realistic", "total": 80, "duration": 45, "shape": "spiky"}
+]
+```
+
+All tests are validated before the first request is sent, so a typo on line 3
+stops the whole suite with a message and starts nothing. Tests then run strictly
+one after another: the next test does not begin until the previous run has fully
+finished, and counters, in-flight requests, charts and results reset between
+them. A suite can also be started through the local API by adding a `tests`
+array to the `/api/start` body (the same fields as the form; `name` is optional).
+
+While a suite runs, the **Tests** tab lists every test with its own requests,
+OK/failed counts, p50/p95 and duration; the progress bar and note show the
+overall position. **Cancel** stops the current test and marks the remaining ones
+as skipped. A plain single run clears the old suite.
+
 ## Queue tests worth trying
 
 - **Burst** - 50 requests all at once. Every request arrives before the proxy can
@@ -71,7 +126,8 @@ same chance.
 Each new run starts from zero; the last run is kept on the server so a page
 refresh doesn't lose it. **JSON** / **CSV** export everything except the key,
 including the dispatch mode, duration/shape and each request's planned
-`arrival_at` offset.
+`arrival_at` offset. Suite exports also carry `test_index` / `test_name` on each
+request and a per-test `suite.runs` summary.
 
 ## Reading the dashboard
 

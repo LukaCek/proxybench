@@ -45,6 +45,7 @@ if _env_models:
     DEFAULT_MODELS = [m.strip() for m in _env_models.split(",") if m.strip()]
 
 MAX_REQUESTS = 500
+MAX_SUITE_TESTS = 60
 
 CONTEXT_PARAGRAPH = (
     "A work queue decouples the arrival of jobs from the workers that execute them. "
@@ -408,6 +409,14 @@ def build_config(raw, insecure=False):
     }
 
 
+def default_test_name(cfg):
+    if cfg["mode"] == "realistic":
+        return f"realistic {cfg['total']} / {cfg['duration']:g}s {cfg['shape']}"
+    if cfg["mode"] == "paced":
+        return f"paced {cfg['total']} c{cfg['concurrency']}"
+    return f"burst {cfg['total']}"
+
+
 def parse_completion(obj):
     content = ""
     served = obj.get("model")
@@ -472,6 +481,58 @@ def make_plan(tasks):
     ]
 
 
+def percentile(sorted_values, fraction):
+    if not sorted_values:
+        return None
+    index = max(
+        0, min(len(sorted_values) - 1, math.ceil(fraction * len(sorted_values)) - 1)
+    )
+    return round(sorted_values[index], 1)
+
+
+def test_meta(cfg, name, index, total):
+    return {
+        "suite_id": None,
+        "index": index,
+        "total": total,
+        "name": name,
+        "mode": cfg["mode"],
+        "requests": cfg["total"],
+        "concurrency": cfg["concurrency"],
+        "duration": cfg["duration"],
+        "shape": cfg["shape"],
+        "levels": list(cfg["levels"]),
+        "stream": cfg["stream"],
+    }
+
+
+def skipped_summary(meta, error=None):
+    return {
+        "type": "suite_test_finished",
+        "suite_id": meta.get("suite_id"),
+        "index": meta["index"],
+        "name": meta["name"],
+        "status": "skipped",
+        "error": error,
+        "mode": meta["mode"],
+        "total": meta["requests"],
+        "done": 0,
+        "ok": 0,
+        "failed": 0,
+        "cancelled": False,
+        "started_at": None,
+        "finished_at": None,
+        "duration_ms": None,
+        "avg_ms": None,
+        "p50_ms": None,
+        "p95_ms": None,
+        "max_ms": None,
+        "rps": None,
+        "completion_tokens": 0,
+        "tokens_per_s": None,
+    }
+
+
 class Runner:
     def __init__(self):
         self.lock = threading.RLock()
@@ -500,6 +561,17 @@ class Runner:
         self.active = 0
         self.scheduler_done = False
         self.stop_event = threading.Event()
+        self.run_done = threading.Event()
+        self.active_test = None
+        self.suite_id = None
+        self.suite_active = False
+        self.suite_cancelled = False
+        self.suite_index = -1
+        self.suite_total = 0
+        self.suite_tests = []
+        self.suite_runs = []
+        self.suite_started_at = 0.0
+        self.suite_finished_at = 0.0
 
     # -- events -----------------------------------------------------------
     def subscribe(self):
@@ -525,9 +597,25 @@ class Runner:
     # -- lifecycle --------------------------------------------------------
     def start(self, cfg):
         tasks = make_tasks(cfg)
+        return self._begin_run(cfg, tasks, meta=None, require_idle=True)
+
+    def _begin_run(self, cfg, tasks, meta, require_idle=False):
         with self.lock:
-            if self.running:
+            if require_idle and self.running:
                 raise BusyError("A test is already running.")
+            if self.suite_active and self.suite_cancelled:
+                raise CancelledError("The test suite was cancelled.")
+            if meta is None and not self.suite_active:
+                # A standalone run clears the previous suite so state from an
+                # older suite cannot leak into this run.
+                self.suite_id = None
+                self.suite_cancelled = False
+                self.suite_index = -1
+                self.suite_total = 0
+                self.suite_tests = []
+                self.suite_runs = []
+                self.suite_started_at = 0.0
+                self.suite_finished_at = 0.0
             self.running = True
             self.cancelled = False
             self.cfg = cfg
@@ -555,6 +643,8 @@ class Runner:
             self.active = 0
             self.scheduler_done = False
             self.stop_event = threading.Event()
+            self.run_done = threading.Event()
+            self.active_test = meta
             self.q = queue.Queue() if cfg["mode"] != "realistic" else None
             if self.q is not None:
                 for task in tasks:
@@ -587,6 +677,7 @@ class Runner:
                 "stream": cfg["stream"],
                 "plan": plan,
                 "arrivals": arrivals,
+                "test": meta,
             }
         )
         if mode == "realistic":
@@ -604,13 +695,172 @@ class Runner:
                     name=f"pb-worker-{index + 1}",
                     daemon=True,
                 ).start()
+        if meta:
+            print(
+                f"[{self.suite_id}] test {meta['index'] + 1}/{meta['total']} "
+                f"{meta['name']}: {mode} {len(tasks)}, run {run_id}",
+                flush=True,
+            )
         return run_id
+
+    def start_suite(self, entries):
+        """Run a list of already-validated {name, cfg, tasks} entries in order."""
+        if not entries:
+            raise ConfigError("A test suite needs at least one test.")
+        with self.lock:
+            if self.running:
+                raise BusyError("A test is already running.")
+            self.running = True  # reserve the runner until the suite thread begins
+            self.cancelled = False
+            self.suite_id = (
+                f"suite-{int(time.time() * 1000)}-{random.randrange(0x1000):03x}"
+            )
+            self.suite_active = True
+            self.suite_cancelled = False
+            self.suite_index = -1
+            self.suite_total = len(entries)
+            self.suite_tests = [
+                {
+                    **test_meta(entry["cfg"], entry["name"], index, len(entries)),
+                    "suite_id": self.suite_id,
+                }
+                for index, entry in enumerate(entries)
+            ]
+            self.suite_runs = []
+            self.suite_started_at = time.time()
+            self.suite_finished_at = 0.0
+            suite_id = self.suite_id
+            tests = list(self.suite_tests)
+            started_at = self.suite_started_at
+
+        self.emit(
+            {
+                "type": "suite_started",
+                "suite_id": suite_id,
+                "total": len(entries),
+                "started_at": started_at,
+                "tests": tests,
+            }
+        )
+        threading.Thread(
+            target=self._suite_runner,
+            args=(entries, suite_id),
+            name="pb-suite",
+            daemon=True,
+        ).start()
+        return suite_id
+
+    def _suite_runner(self, entries, suite_id):
+        """Execute suite tests strictly one after another."""
+        try:
+            for index, entry in enumerate(entries):
+                with self.lock:
+                    if self.suite_cancelled or self.cancelled:
+                        break
+                    self.suite_index = index
+                meta = self.suite_tests[index]
+                try:
+                    run_id = self._begin_run(
+                        entry["cfg"], entry["tasks"], meta, require_idle=False
+                    )
+                except Exception as exc:  # noqa: BLE001 - record and keep the suite alive
+                    summary = skipped_summary(meta, f"{exc.__class__.__name__}: {exc}")
+                    with self.lock:
+                        self.suite_runs.append(summary)
+                    self.emit(dict(summary))
+                    continue
+
+                run_done = self.run_done
+                while not run_done.wait(0.2):
+                    if self.suite_cancelled:
+                        self.cancel()
+                with self.lock:
+                    cancelled = self.cancelled
+                summary = self._run_summary(meta, run_id, cancelled)
+                with self.lock:
+                    self.suite_runs.append(summary)
+                self.emit(dict(summary))
+                if self.suite_cancelled:
+                    break
+        finally:
+            self._finish_suite(suite_id)
+
+    def _run_summary(self, meta, run_id, cancelled):
+        with self.lock:
+            started_at = self.started_at
+            finished_at = self.finished_at or time.time()
+            results = list(self.results)
+            total = self.total
+            done = self.done
+            ok = self.ok
+            failed = self.failed
+        latencies = sorted(
+            result["latency_ms"]
+            for result in results
+            if result.get("ok") and isinstance(result.get("latency_ms"), (int, float))
+        )
+        tokens = sum(result.get("completion_tokens") or 0 for result in results)
+        elapsed = max(0.0, finished_at - started_at)
+        return {
+            "type": "suite_test_finished",
+            "suite_id": self.suite_id,
+            "index": meta["index"],
+            "name": meta["name"],
+            "status": "cancelled" if cancelled else "done",
+            "run_id": run_id,
+            "mode": meta["mode"],
+            "total": total,
+            "done": done,
+            "ok": ok,
+            "failed": failed,
+            "cancelled": bool(cancelled),
+            "started_at": started_at,
+            "finished_at": finished_at,
+            "duration_ms": round(elapsed * 1000, 1),
+            "avg_ms": round(sum(latencies) / len(latencies), 1) if latencies else None,
+            "p50_ms": percentile(latencies, 0.5),
+            "p95_ms": percentile(latencies, 0.95),
+            "max_ms": latencies[-1] if latencies else None,
+            "rps": round(done / elapsed, 2) if elapsed > 0 else None,
+            "completion_tokens": tokens,
+            "tokens_per_s": round(tokens / elapsed, 1) if elapsed > 0 else None,
+        }
+
+    def _finish_suite(self, suite_id):
+        with self.lock:
+            if not self.suite_active:
+                return
+            self.suite_active = False
+            self.running = False
+            self.suite_finished_at = time.time()
+            tests = list(self.suite_tests)
+            runs = list(self.suite_runs)
+            done_indexes = {run["index"] for run in runs}
+            for index, meta in enumerate(tests):
+                if index not in done_indexes:
+                    runs.append(skipped_summary(meta))
+            runs.sort(key=lambda run: run["index"])
+            self.suite_runs = runs
+            event = {
+                "type": "suite_finished",
+                "suite_id": suite_id,
+                "cancelled": self.suite_cancelled,
+                "started_at": self.suite_started_at,
+                "finished_at": self.suite_finished_at,
+                "duration_ms": round(
+                    (self.suite_finished_at - self.suite_started_at) * 1000, 1
+                ),
+                "runs": [dict(run) for run in runs],
+            }
+        self.emit(event)
 
     def cancel(self):
         with self.lock:
-            if not self.running:
+            if not self.running and not self.suite_active:
                 return False
             self.cancelled = True
+            if self.suite_active:
+                self.suite_cancelled = True
             self.stop_event.set()
             connections = list(self.conns.values())
         for connection in connections:
@@ -632,10 +882,12 @@ class Runner:
                 return
             self.running = False
             self.finished_at = time.time()
+            self.run_done.set()
             event = {
                 "type": "run_finished",
                 "run_id": self.run_id,
                 "cancelled": self.cancelled,
+                "total": self.total,
                 "done": self.done,
                 "ok": self.ok,
                 "failed": self.failed,
@@ -644,6 +896,7 @@ class Runner:
                 "duration_ms": round(
                     (self.finished_at - self.started_at) * 1000, 1
                 ),
+                "test": self.active_test,
             }
         self.emit(event)
 
@@ -674,6 +927,20 @@ class Runner:
                 "dispatched": self.dispatched,
                 "results": list(self.results),
                 "inflight": list(self.inflight.values()),
+                "test": dict(self.active_test) if self.active_test else None,
+                "suite": {
+                    "id": self.suite_id,
+                    "running": self.suite_active,
+                    "cancelled": self.suite_cancelled,
+                    "index": self.suite_index,
+                    "total": self.suite_total,
+                    "started_at": self.suite_started_at,
+                    "finished_at": self.suite_finished_at,
+                    "tests": [dict(test) for test in self.suite_tests],
+                    "runs": [dict(run) for run in self.suite_runs],
+                }
+                if self.suite_id
+                else None,
             }
 
     def _worker(self, cfg):
@@ -769,11 +1036,14 @@ class Runner:
         run_id = self.run_id
         task_id = f"{run_id}-{task['seq']}"
         started_wall = time.time()
+        meta = self.active_test or {}
         info = {
             "id": task_id,
             "seq": task["seq"],
             "model": task["model"],
             "level": task["level"],
+            "test_index": meta.get("index"),
+            "test_name": meta.get("name"),
             "max_tokens": task["max_tokens"],
             "prompt_chars": len(task["prompt"]),
             "started_at": started_wall,
@@ -1039,8 +1309,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             raw = self._read_json()
-            cfg = build_config(raw, insecure=self.server.insecure)
-            run_id = self.server.runner.start(cfg)
+            has_tests = isinstance(raw, dict) and "tests" in raw
+            if has_tests:
+                suite_id, entries = self._build_suite(raw, raw["tests"])
+            else:
+                cfg = build_config(raw, insecure=self.server.insecure)
+                run_id = self.server.runner.start(cfg)
         except ConfigError as exc:
             self._send_json({"error": str(exc)}, 400)
             return
@@ -1049,6 +1323,18 @@ class Handler(BaseHTTPRequestHandler):
             return
         except Exception as exc:  # noqa: BLE001
             self._send_json({"error": f"{exc.__class__.__name__}: {exc}"}, 500)
+            return
+
+        if has_tests:
+            print(
+                f"[{suite_id}] suite of {len(entries)} tests: "
+                + ", ".join(
+                    f"{entry['name']} ({entry['cfg']['mode']} {entry['cfg']['total']})"
+                    for entry in entries
+                ),
+                flush=True,
+            )
+            self._send_json({"suite_id": suite_id, "tests": len(entries)})
             return
 
         if cfg["mode"] == "realistic":
@@ -1063,6 +1349,33 @@ class Handler(BaseHTTPRequestHandler):
             flush=True,
         )
         self._send_json({"run_id": run_id, "total": cfg["total"]})
+
+    def _build_suite(self, raw, tests_raw):
+        if not isinstance(tests_raw, list) or not tests_raw:
+            raise ConfigError("A suite needs at least one test.")
+        if len(tests_raw) > MAX_SUITE_TESTS:
+            raise ConfigError(f"A suite can contain at most {MAX_SUITE_TESTS} tests.")
+        base = {key: value for key, value in raw.items() if key != "tests"}
+        entries = []
+        for index, item in enumerate(tests_raw):
+            if not isinstance(item, dict):
+                raise ConfigError(f"Test {index + 1}: expected an object.")
+            name = str(item.get("name") or "").strip()[:80]
+            merged = {
+                key: value
+                for key, value in {**base, **item}.items()
+                if key != "name"
+            }
+            try:
+                cfg = build_config(merged, insecure=self.server.insecure)
+            except ConfigError as exc:
+                label = f" ({name})" if name else ""
+                raise ConfigError(f"Test {index + 1}{label}: {exc}") from exc
+            if not name:
+                name = default_test_name(cfg)
+            entries.append({"name": name, "cfg": cfg, "tasks": make_tasks(cfg)})
+        suite_id = self.server.runner.start_suite(entries)
+        return suite_id, entries
 
     def _read_json(self):
         try:
