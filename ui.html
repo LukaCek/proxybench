@@ -1,0 +1,1791 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ProxyBench</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0d10'/%3E%3Cpath d='M9 23V9h7a5 5 0 0 1 0 10h-4v4z' fill='%23e8b96a'/%3E%3C/svg%3E" />
+<style>
+:root {
+  --bg: #0b0d10;
+  --panel: #11151a;
+  --panel-2: #151a21;
+  --line: #232b35;
+  --line-soft: #1a212a;
+  --text: #d9e0e8;
+  --muted: #8b98a7;
+  --faint: #62707f;
+  --accent: #e8b96a;
+  --ok: #8fbf7f;
+  --bad: #e0777d;
+  --run: #7fb4ca;
+  --mono: ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Inter, Roboto, sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; padding: 0; }
+body {
+  min-height: 100vh;
+  background:
+    radial-gradient(1100px 500px at 80% -20%, rgba(127,180,202,.07), transparent 70%),
+    var(--bg);
+  color: var(--text);
+  font: 14px/1.45 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3, p { margin: 0; }
+button { font-family: inherit; }
+code { font-family: var(--mono); font-size: .92em; color: var(--accent); }
+
+.topbar {
+  position: sticky; top: 0; z-index: 40;
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 11px 20px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(11,13,16,.9);
+  backdrop-filter: blur(10px);
+}
+.brand { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.logo { color: var(--accent); font-size: 15px; transform: translateY(1px); }
+.title { font-weight: 650; font-size: 15.5px; letter-spacing: .2px; }
+.tagline { color: var(--faint); font-size: 12px; white-space: nowrap; }
+.topright { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.dot { font-size: 10px; color: var(--faint); transition: color .2s; }
+.dot.live { color: var(--ok); text-shadow: 0 0 8px rgba(143,191,127,.7); }
+.endpoint {
+  font-family: var(--mono); font-size: 11.5px; color: var(--muted);
+  max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pill {
+  font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: lowercase;
+  padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line);
+  color: var(--muted); background: var(--panel-2); white-space: nowrap;
+}
+.pill.running, .pill.starting { color: var(--accent); border-color: rgba(232,185,106,.4); background: rgba(232,185,106,.08); }
+.pill.done { color: var(--ok); border-color: rgba(143,191,127,.35); background: rgba(143,191,127,.08); }
+.pill.cancelled { color: var(--bad); border-color: rgba(224,119,125,.35); background: rgba(224,119,125,.08); }
+
+main {
+  display: grid;
+  grid-template-columns: 336px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  padding: 16px 20px 40px;
+  max-width: 1680px;
+  margin: 0 auto;
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.controls { padding: 4px 16px 16px; position: sticky; top: 64px; max-height: calc(100vh - 80px); overflow: auto; scrollbar-width: thin; }
+.group { padding: 14px 0; border-bottom: 1px solid var(--line-soft); }
+.group:last-of-type { border-bottom: 0; }
+.group h2 {
+  font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .09em;
+  color: var(--muted); margin-bottom: 10px;
+}
+.group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.group-head h2 { margin-bottom: 0; }
+.minilinks { display: flex; gap: 8px; }
+.minilinks button {
+  background: none; border: 0; padding: 0; color: var(--faint); font-size: 11px;
+  cursor: pointer; text-decoration: underline; text-underline-offset: 2px;
+}
+.minilinks button:hover { color: var(--accent); }
+
+.field { display: grid; gap: 5px; margin-bottom: 10px; }
+.field:last-child { margin-bottom: 0; }
+.field > span { font-size: 11.5px; color: var(--muted); }
+input[type="text"], input[type="password"], input[type="number"], select {
+  width: 100%; background: #0d1116; border: 1px solid var(--line); color: var(--text);
+  border-radius: 7px; padding: 7px 9px; font-family: var(--mono); font-size: 12.5px;
+  transition: border-color .15s, box-shadow .15s;
+}
+input::placeholder { color: var(--faint); }
+input:disabled { opacity: .4; cursor: not-allowed; }
+input:focus, select:focus {
+  outline: none; border-color: #46566a; box-shadow: 0 0 0 2px rgba(232,185,106,.1);
+}
+select { cursor: pointer; }
+.keywrap { position: relative; }
+.keywrap input { padding-right: 34px; }
+.icon-btn {
+  position: absolute; right: 3px; top: 3px; bottom: 3px; width: 28px;
+  background: none; border: 0; color: var(--faint); cursor: pointer; border-radius: 5px;
+  font-size: 13px;
+}
+.icon-btn:hover { color: var(--text); background: var(--panel-2); }
+.checkline { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); cursor: pointer; }
+.checkline input { accent-color: var(--accent); }
+.hint { margin-top: 8px; font-size: 11.5px; color: var(--faint); line-height: 1.45; }
+.hint code { color: var(--accent); }
+
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; margin-bottom: 10px; }
+.grid2 .field { margin-bottom: 0; }
+.checklist { display: grid; gap: 2px; }
+.model-row {
+  display: flex; align-items: center; gap: 8px; padding: 5px 6px; margin: 0 -6px;
+  border-radius: 6px; cursor: pointer; font-size: 12px;
+}
+.model-row:hover { background: var(--panel-2); }
+.model-row input { accent-color: var(--accent); margin: 0; flex: none; }
+.model-row .model-name { font-family: var(--mono); font-size: 11.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c, var(--muted)); flex: none; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  border: 1px solid var(--line); background: #0d1116; color: var(--muted);
+  border-radius: 999px; padding: 5px 10px; font-size: 12px; transition: all .15s;
+}
+.chip:hover { border-color: #3b4858; color: var(--text); }
+.chip[aria-pressed="true"] { border-color: rgba(232,185,106,.5); background: rgba(232,185,106,.09); color: var(--text); }
+.chip .pct { font-family: var(--mono); font-size: 10.5px; color: var(--faint); }
+.chip[aria-pressed="true"] .pct { color: var(--accent); }
+.toggleline { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); padding-top: 1px; }
+.toggleline input { accent-color: var(--accent); }
+.modes {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; margin-bottom: 11px;
+  padding: 3px; background: #0d1116; border: 1px solid var(--line); border-radius: 8px;
+}
+.mode-btn {
+  background: transparent; border: 0; color: var(--muted); font-size: 12px;
+  font-weight: 550; padding: 6px 4px; border-radius: 6px; cursor: pointer;
+  transition: color .15s, background .15s, box-shadow .15s;
+}
+.mode-btn:hover { color: var(--text); }
+.mode-btn[aria-pressed="true"] {
+  color: var(--accent); background: rgba(232,185,106,.08);
+  box-shadow: inset 0 0 0 1px rgba(232,185,106,.34);
+}
+.actions { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding-top: 14px; }
+.btn {
+  border: 1px solid var(--line); background: var(--panel-2); color: var(--text);
+  border-radius: 8px; padding: 9px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
+  transition: border-color .15s, filter .15s, opacity .15s;
+}
+.btn:hover:not(:disabled) { border-color: #3b4858; }
+.btn:disabled { opacity: .38; cursor: not-allowed; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #1d1505; }
+.btn.primary:hover:not(:disabled) { filter: brightness(1.07); }
+.btn.danger { background: transparent; color: var(--bad); border-color: rgba(224,119,125,.3); }
+.btn.danger:hover:not(:disabled) { border-color: rgba(224,119,125,.6); }
+.btn.small { padding: 5px 10px; font-size: 11.5px; font-weight: 500; }
+.btn.ghost { background: transparent; }
+.probe-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 9px; }
+.probe-row .hint { margin: 0; }
+.error {
+  margin-top: 12px; padding: 8px 10px; border-radius: 7px; font-size: 12px;
+  color: #f1aeb2; background: rgba(224,119,125,.09); border: 1px solid rgba(224,119,125,.28);
+  overflow-wrap: anywhere;
+}
+
+.dash { display: grid; gap: 12px; min-width: 0; }
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.kpi {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  padding: 10px 13px 11px; min-width: 0;
+}
+.k-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); white-space: nowrap; }
+.k-value { font-family: var(--mono); font-size: 21px; font-weight: 600; margin-top: 2px; line-height: 1.2; white-space: nowrap; }
+.k-value .k-sub { font-size: 11px; font-weight: 400; color: var(--faint); margin-left: 5px; }
+.k-value.bad { color: var(--bad); }
+
+.progress { height: 4px; border-radius: 99px; background: var(--panel-2); overflow: hidden; border: 1px solid var(--line-soft); }
+.progress-fill { height: 100%; width: 0; background: var(--accent); border-radius: 99px; transition: width .2s linear; }
+.progress-fill.cancelled { background: var(--bad); }
+.traffic-note {
+  margin-top: -3px; font-family: var(--mono); font-size: 11px; color: var(--faint);
+  display: flex; flex-wrap: wrap; gap: 4px 10px; min-height: 15px;
+}
+.traffic-note b { color: var(--muted); font-weight: 500; }
+.traffic-note .next { color: var(--run); }
+
+.charts { display: grid; grid-template-columns: 1.55fr 1fr; gap: 12px; min-width: 0; }
+.chart-card {
+  margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  padding: 10px 12px 8px; min-width: 0;
+}
+.chart-card figcaption {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+  font-size: 11.5px; color: var(--muted); margin-bottom: 4px; min-height: 16px;
+}
+.legend { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.legend span { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--faint); font-family: var(--mono); }
+.legend i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.canvas-wrap { position: relative; height: 168px; }
+.canvas-wrap canvas { display: block; width: 100%; height: 100%; }
+.tip {
+  position: absolute; pointer-events: none; z-index: 5; transform: translate(-50%, -115%);
+  background: #1b222c; border: 1px solid #35414f; border-radius: 6px; padding: 6px 8px;
+  font-size: 11px; line-height: 1.4; color: var(--text); white-space: nowrap;
+  box-shadow: 0 8px 24px rgba(0,0,0,.45); font-family: var(--mono);
+}
+.tip b { color: var(--accent); font-weight: 600; }
+
+.results-card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.results-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 12px; border-bottom: 1px solid var(--line-soft); flex-wrap: wrap;
+}
+.tabs { display: flex; gap: 2px; }
+.tab {
+  background: none; border: 0; color: var(--muted); font-size: 12.5px; font-weight: 500;
+  padding: 6px 10px; border-radius: 6px; cursor: pointer;
+}
+.tab:hover { color: var(--text); background: var(--panel-2); }
+.tab.active { color: var(--text); background: var(--panel-2); box-shadow: inset 0 -2px 0 var(--accent); border-radius: 6px 6px 0 0; }
+.exports { display: flex; gap: 6px; }
+.table-wrap { max-height: 420px; overflow: auto; scrollbar-width: thin; }
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+thead th {
+  position: sticky; top: 0; z-index: 1; text-align: left; font-weight: 600;
+  font-size: 10.5px; letter-spacing: .05em; text-transform: uppercase; color: var(--faint);
+  background: #0f141a; border-bottom: 1px solid var(--line); padding: 7px 10px; white-space: nowrap;
+}
+tbody td { padding: 6px 10px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr:hover td { background: rgba(255,255,255,.017); }
+td.num, th.num { text-align: right; font-family: var(--mono); white-space: nowrap; }
+td.model-cell { font-family: var(--mono); font-size: 11px; white-space: nowrap; }
+td.preview { color: var(--muted); font-size: 11.5px; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+td.preview.failed { color: #e79a9f; }
+.status-ok { color: var(--ok); font-family: var(--mono); font-size: 11px; }
+.status-bad { color: var(--bad); font-family: var(--mono); font-size: 11px; }
+.status-run { color: var(--accent); font-family: var(--mono); font-size: 11px; }
+.status-run::before { content: "●"; animation: pulse 1s ease-in-out infinite; display: inline-block; margin-right: 4px; }
+.status-wait { color: var(--faint); font-family: var(--mono); font-size: 11px; }
+.status-wait::before { content: "○"; display: inline-block; margin-right: 4px; }
+@keyframes pulse { 50% { opacity: .25; } }
+.level-tag { font-size: 10.5px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; white-space: nowrap; }
+.empty-row td { color: var(--faint); text-align: center; padding: 26px 10px; font-size: 12px; }
+.muted { color: var(--faint); font-size: 11px; }
+
+@media (max-width: 1060px) {
+  main { grid-template-columns: 1fr; }
+  .controls { position: static; max-height: none; }
+  .charts { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .topbar { padding: 10px 14px; }
+  .tagline, .endpoint { display: none; }
+  main { padding: 12px 12px 30px; }
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .k-value { font-size: 18px; }
+  .actions { grid-template-columns: 1fr; }
+  td.preview { max-width: 180px; }
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">&#9632;</span>
+    <span class="title">ProxyBench</span>
+    <span class="tagline">queue &amp; latency load tester</span>
+  </div>
+  <div class="topright">
+    <span id="sse-dot" class="dot" title="Live event connection">&#9679;</span>
+    <span id="status-pill" class="pill idle">idle</span>
+    <span id="endpoint-label" class="endpoint">&mdash;</span>
+  </div>
+</header>
+
+<main>
+  <aside class="panel controls">
+    <form id="run-form" autocomplete="off" novalidate>
+      <section class="group">
+        <h2>Target</h2>
+        <label class="field">
+          <span>Base URL</span>
+          <input id="base-url" type="text" spellcheck="false" placeholder="https://proxy.example.com/v1" />
+        </label>
+        <label class="field">
+          <span>API key</span>
+          <div class="keywrap">
+            <input id="api-key" type="password" spellcheck="false" placeholder="sk-..." />
+            <button type="button" class="icon-btn" id="toggle-key" title="Show or hide the key" aria-label="Show or hide the key">&#128065;</button>
+          </div>
+        </label>
+        <label class="checkline">
+          <input id="remember-key" type="checkbox" />
+          <span>Remember key on this device</span>
+        </label>
+        <p class="hint" id="env-key-hint" hidden>Key loaded from <code>PROXY_API_KEY</code> in the server environment.</p>
+      </section>
+
+      <section class="group">
+        <div class="group-head">
+          <h2>Models</h2>
+          <div class="minilinks">
+            <button type="button" id="models-all">all</button>
+            <button type="button" id="models-none">none</button>
+          </div>
+        </div>
+        <div id="models" class="checklist"></div>
+      </section>
+
+      <section class="group">
+        <h2>Load</h2>
+        <div class="modes" id="modes" role="group" aria-label="Dispatch mode">
+          <button type="button" class="mode-btn" data-mode="burst" aria-pressed="true">Burst</button>
+          <button type="button" class="mode-btn" data-mode="paced" aria-pressed="false">Paced</button>
+          <button type="button" class="mode-btn" data-mode="realistic" aria-pressed="false">Realistic</button>
+        </div>
+        <div class="grid2">
+          <label class="field"><span>Requests</span><input id="total" type="number" min="1" max="500" step="1" value="50" /></label>
+          <label class="field" id="concurrency-field" hidden><span>Concurrency</span><input id="concurrency" type="number" min="1" max="500" step="1" value="5" /></label>
+          <label class="field" id="duration-field" hidden><span>Duration (s)</span><input id="duration" type="number" min="5" max="600" step="5" value="60" /></label>
+          <label class="field" id="shape-field" hidden><span>Traffic shape</span>
+            <select id="shape">
+              <option value="calm">calm</option>
+              <option value="mixed" selected>mixed</option>
+              <option value="spiky">spiky</option>
+            </select>
+          </label>
+          <label class="field"><span>Timeout (s)</span><input id="timeout" type="number" min="5" max="600" step="5" value="180" /></label>
+          <label class="field"><span>Max tokens</span><input id="max-tokens" type="number" min="8" max="8192" step="8" placeholder="per level" /></label>
+        </div>
+        <p class="hint" id="load-hint">Burst: all 50 requests start at the same moment.</p>
+      </section>
+
+      <section class="group">
+        <div class="group-head">
+          <h2>Prompt mix</h2>
+          <select id="mix" aria-label="Prompt mix" style="width:auto;padding:3px 6px;font-size:11px">
+            <option value="realistic" selected>realistic</option>
+            <option value="balanced">balanced</option>
+            <option value="equal">equal</option>
+          </select>
+        </div>
+        <div id="levels" class="chips"></div>
+        <div class="grid2">
+          <label class="field">
+            <span>Routing</span>
+            <select id="assignment">
+              <option value="round-robin">round robin</option>
+              <option value="random">random</option>
+            </select>
+          </label>
+          <label class="toggleline">
+            <input id="stream" type="checkbox" />
+            <span>Stream (TTFT)</span>
+          </label>
+        </div>
+        <p class="hint">Streaming also records time to first token, which exposes queueing delay.</p>
+      </section>
+
+      <div class="actions">
+        <button id="run-btn" type="submit" class="btn primary">Run test</button>
+        <button id="cancel-btn" type="button" class="btn danger" disabled>Cancel</button>
+      </div>
+      <div class="probe-row">
+        <button id="probe-btn" type="button" class="btn ghost small">Probe 1 request</button>
+        <span class="hint">Ctrl/&#8984; + Enter</span>
+      </div>
+      <div id="form-error" class="error" hidden></div>
+    </form>
+  </aside>
+
+  <section class="dash">
+    <div class="kpis">
+      <div class="kpi"><div class="k-label">Completed</div><div class="k-value" id="k-done">0<span class="k-sub">/ 0</span></div></div>
+      <div class="kpi"><div class="k-label">In flight</div><div class="k-value" id="k-inflight">0</div></div>
+      <div class="kpi"><div class="k-label" id="k-queued-label">Queued</div><div class="k-value" id="k-queued">0</div></div>
+      <div class="kpi"><div class="k-label">Failed</div><div class="k-value" id="k-failed">0</div></div>
+      <div class="kpi"><div class="k-label">Elapsed</div><div class="k-value" id="k-elapsed">0.0s</div></div>
+      <div class="kpi"><div class="k-label">Throughput</div><div class="k-value" id="k-rps">0.0<span class="k-sub">req/s</span></div></div>
+      <div class="kpi"><div class="k-label">p50 latency</div><div class="k-value" id="k-p50">&mdash;</div></div>
+      <div class="kpi"><div class="k-label">p95 latency</div><div class="k-value" id="k-p95">&mdash;</div></div>
+    </div>
+
+    <div class="progress"><div id="progress-fill" class="progress-fill"></div></div>
+    <div class="traffic-note" id="traffic-note" hidden></div>
+
+    <div class="charts">
+      <figure class="chart-card">
+        <figcaption><span>Latency per request</span><span id="latency-legend" class="legend"></span></figcaption>
+        <div class="canvas-wrap" id="latency-wrap">
+          <canvas id="latency-chart"></canvas>
+          <div class="tip" id="latency-tip" hidden></div>
+        </div>
+      </figure>
+      <figure class="chart-card">
+        <figcaption><span>In flight</span><span id="peak-label" class="muted"></span></figcaption>
+        <div class="canvas-wrap"><canvas id="concurrency-chart"></canvas></div>
+      </figure>
+    </div>
+
+    <div class="results-card">
+      <div class="results-head">
+        <div class="tabs" role="tablist">
+          <button class="tab active" data-tab="requests" role="tab" aria-selected="true">Requests</button>
+          <button class="tab" data-tab="models" role="tab" aria-selected="false">By model</button>
+          <button class="tab" data-tab="levels" role="tab" aria-selected="false">By level</button>
+        </div>
+        <div class="exports">
+          <button id="export-json" type="button" class="btn ghost small" disabled>JSON</button>
+          <button id="export-csv" type="button" class="btn ghost small" disabled>CSV</button>
+          <button id="reset-btn" type="button" class="btn ghost small" disabled>Reset</button>
+        </div>
+      </div>
+      <div class="table-wrap" id="tab-requests"></div>
+      <div class="table-wrap" id="tab-models" hidden></div>
+      <div class="table-wrap" id="tab-levels" hidden></div>
+    </div>
+  </section>
+</main>
+
+<script>
+'use strict';
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const PALETTE = ['#e8b96a', '#7fb4ca', '#a3be8c', '#d08770', '#b48ead', '#89c0b5', '#d9c27f', '#8fa8ce'];
+const STORE_KEY = 'proxybench.v1';
+
+const state = {
+  cfg: null,
+  runId: null,
+  expecting: false,
+  running: false,
+  cancelled: false,
+  mode: 'burst',
+  duration: 0,
+  shape: 'mixed',
+  total: 0,
+  concurrency: 0,
+  workers: 0,
+  stream: false,
+  startedAt: 0,
+  finishedAt: 0,
+  results: [],
+  inflight: new Map(),
+  seen: new Set(),
+  runModels: [],
+  plan: [],
+  arrivals: [],
+  tab: 'requests',
+  sseOpen: false,
+  chartPoints: [],
+  latencyGeom: null,
+};
+
+let rafPending = false;
+let rafWithTables = false;
+let tickTimer = null;
+let tableTimer = null;
+
+const fmtMs = (value) => {
+  if (value === null || value === undefined || Number.isNaN(value)) return '\u2014';
+  if (value < 1000) return Math.round(value) + ' ms';
+  if (value < 10000) return (value / 1000).toFixed(2) + ' s';
+  return (value / 1000).toFixed(1) + ' s';
+};
+
+const fmtSeconds = (value) => {
+  if (!value || value < 0) return '0.0s';
+  if (value < 60) return value.toFixed(1) + 's';
+  const minutes = Math.floor(value / 60);
+  return minutes + 'm ' + Math.floor(value % 60) + 's';
+};
+
+const fmtNum = (value) => (value === null || value === undefined ? '\u2014' : Number(value).toLocaleString());
+
+const shortModel = (model) => String(model || '').replace(/^local\//, '');
+
+const clampInt = (value, lo, hi, fallback) => {
+  const number = parseInt(value, 10);
+  if (Number.isNaN(number)) return fallback;
+  return Math.max(lo, Math.min(hi, number));
+};
+
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[ch]));
+}
+
+function colorFor(model) {
+  const index = state.cfg ? state.cfg.models.indexOf(model) : -1;
+  if (index >= 0) return PALETTE[index % PALETTE.length];
+  let hash = 0;
+  for (const ch of String(model)) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return PALETTE[hash % PALETTE.length];
+}
+
+function levelLabel(id) {
+  const level = state.cfg && state.cfg.levels.find((item) => item.id === id);
+  return level ? level.label : id;
+}
+
+function pct(values, fraction) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(fraction * sorted.length) - 1));
+  return sorted[index];
+}
+
+function niceMax(value) {
+  if (!value || value <= 0) return 100;
+  const power = Math.pow(10, Math.floor(Math.log10(value)));
+  const normalized = value / power;
+  const step = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10;
+  return step * power;
+}
+
+function fmtAxisMs(value) {
+  if (value >= 1000) return (value / 1000).toFixed(value % 1000 === 0 ? 0 : 1) + 's';
+  return Math.round(value) + 'ms';
+}
+
+function showError(message) {
+  const el = $('#form-error');
+  el.textContent = message;
+  el.hidden = false;
+}
+
+function clearError() {
+  const el = $('#form-error');
+  el.textContent = '';
+  el.hidden = true;
+}
+
+function setStatus(kind, text) {
+  const pill = $('#status-pill');
+  pill.className = 'pill ' + kind;
+  pill.textContent = text || kind;
+  const busy = kind === 'running' || kind === 'starting';
+  $('#run-btn').disabled = busy;
+  $('#probe-btn').disabled = busy;
+  $('#cancel-btn').disabled = kind !== 'running';
+}
+
+async function boot() {
+  bindEvents();
+  try {
+    const response = await fetch('/api/config', { cache: 'no-store' });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    state.cfg = await response.json();
+  } catch (error) {
+    setStatus('cancelled', 'offline');
+    showError('Could not reach the local server: ' + error.message);
+    return;
+  }
+
+  buildModelList();
+  buildLevelChips();
+  loadSettings();
+  updateMixPercents();
+  applyDispatchUI();
+  updateEnvHint();
+  updateEndpointLabel();
+  setStatus('idle', 'idle');
+  render(true);
+  connectEvents();
+  connectFallbackPoll();
+  syncState();
+
+  if (window.ResizeObserver) {
+    const observer = new ResizeObserver(() => scheduleRender(false));
+    $$('.canvas-wrap').forEach((wrap) => observer.observe(wrap));
+  }
+  window.addEventListener('resize', () => scheduleRender(false));
+}
+
+function buildModelList() {
+  const container = $('#models');
+  container.innerHTML = state.cfg.models.map((model) => `
+    <label class="model-row" title="${esc(model)}">
+      <input type="checkbox" value="${esc(model)}" checked />
+      <span class="model-dot" style="--c:${colorFor(model)}"></span>
+      <span class="model-name">${esc(shortModel(model))}</span>
+    </label>
+  `).join('');
+}
+
+function buildLevelChips() {
+  const container = $('#levels');
+  container.innerHTML = state.cfg.levels.map((level) => `
+    <button type="button" class="chip" data-level="${esc(level.id)}"
+      data-weight="${level.weight}" data-realistic-weight="${level.realistic_weight ?? level.weight}"
+      aria-pressed="${level.id !== 'context'}"
+      title="${esc(level.desc)} \u00b7 up to ${level.max_tokens} tokens">
+      <span>${esc(level.label)}</span><span class="pct"></span>
+    </button>
+  `).join('');
+}
+
+function updateMixPercents() {
+  const chips = $$('#levels .chip');
+  const checked = chips.filter((chip) => chip.getAttribute('aria-pressed') === 'true');
+  const mix = $('#mix').value;
+  const weightOf = (chip) => {
+    const raw = mix === 'realistic' ? chip.dataset.realisticWeight : chip.dataset.weight;
+    return Number(raw) || 1;
+  };
+  const totalWeight = checked.reduce((sum, chip) => sum + weightOf(chip), 0);
+  chips.forEach((chip) => {
+    const label = chip.querySelector('.pct');
+    if (chip.getAttribute('aria-pressed') !== 'true' || !checked.length) {
+      label.textContent = '';
+      return;
+    }
+    const share = mix === 'equal' ? 100 / checked.length : (weightOf(chip) / totalWeight) * 100;
+    label.textContent = Math.round(share) + '%';
+  });
+}
+
+function updateEnvHint() {
+  const hint = $('#env-key-hint');
+  hint.hidden = !state.cfg.has_env_key;
+  if (state.cfg.has_env_key) {
+    $('#api-key').placeholder = 'using PROXY_API_KEY from environment';
+  }
+}
+
+function updateEndpointLabel() {
+  const raw = $('#base-url').value.trim();
+  if (!raw) return;
+  try {
+    const url = new URL(raw);
+    $('#endpoint-label').textContent = url.host + url.pathname.replace(/\/$/, '');
+  } catch {
+    $('#endpoint-label').textContent = raw;
+  }
+}
+
+function currentMode() {
+  const active = $('#modes .mode-btn[aria-pressed="true"]');
+  return active ? active.dataset.mode : 'burst';
+}
+
+function setMode(mode) {
+  $$('#modes .mode-btn').forEach((button) => {
+    button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+  });
+}
+
+function displayMode() {
+  return state.runId ? state.mode : currentMode();
+}
+
+function renderModeLabels() {
+  $('#k-queued-label').textContent = displayMode() === 'realistic' ? 'Waiting' : 'Queued';
+}
+
+function applyDispatchUI() {
+  const mode = currentMode();
+  $('#concurrency-field').hidden = mode !== 'paced';
+  $('#duration-field').hidden = mode !== 'realistic';
+  $('#shape-field').hidden = mode !== 'realistic';
+  const total = clampInt($('#total').value, 1, 500, 50);
+  const hint = $('#load-hint');
+  if (mode === 'paced') {
+    const concurrency = clampInt($('#concurrency').value, 1, total, 5);
+    hint.textContent = `Paced: at most ${concurrency} requests in flight; the rest wait in the queue.`;
+  } else if (mode === 'realistic') {
+    const duration = clampInt($('#duration').value, 5, 600, 60);
+    const shape = $('#shape').value;
+    hint.textContent = `Realistic: ${total} requests arrive over ~${duration}s in a ${shape} pattern, with quiet gaps and spikes.`;
+  } else {
+    hint.textContent = `Burst: all ${total} requests start at the same moment.`;
+  }
+  renderModeLabels();
+}
+
+function saveSettings() {
+  try {
+    const remember = $('#remember-key').checked;
+    const data = {
+      baseUrl: $('#base-url').value.trim(),
+      key: remember ? $('#api-key').value : '',
+      remember,
+      models: $$('#models input:checked').map((input) => input.value),
+      levels: $$('#levels .chip[aria-pressed="true"]').map((chip) => chip.dataset.level),
+      mix: $('#mix').value,
+      assignment: $('#assignment').value,
+      mode: currentMode(),
+      duration: $('#duration').value,
+      shape: $('#shape').value,
+      total: $('#total').value,
+      concurrency: $('#concurrency').value,
+      timeout: $('#timeout').value,
+      maxTokens: $('#max-tokens').value,
+      stream: $('#stream').checked,
+    };
+    localStorage.setItem(STORE_KEY, JSON.stringify(data));
+  } catch {
+    /* private mode or storage disabled */
+  }
+}
+
+function loadSettings() {
+  $('#base-url').value = state.cfg.base_url;
+  let saved = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+  } catch {
+    saved = null;
+  }
+  if (!saved) return;
+
+  if (saved.baseUrl) $('#base-url').value = saved.baseUrl;
+  if (saved.remember) {
+    $('#remember-key').checked = true;
+    $('#api-key').value = saved.key || '';
+  }
+  if (Array.isArray(saved.models)) {
+    const wanted = new Set(saved.models);
+    $$('#models input').forEach((input) => { input.checked = wanted.has(input.value); });
+  }
+  if (Array.isArray(saved.levels)) {
+    const wanted = new Set(saved.levels);
+    $$('#levels .chip').forEach((chip) => {
+      chip.setAttribute('aria-pressed', String(wanted.has(chip.dataset.level)));
+    });
+  }
+  if (saved.mix) $('#mix').value = saved.mix;
+  if (saved.assignment) $('#assignment').value = saved.assignment;
+  if (['burst', 'paced', 'realistic'].includes(saved.mode)) {
+    setMode(saved.mode);
+  } else if (saved.burst === false) {
+    setMode('paced');  // migrate the old Burst checkbox setting
+  }
+  if (saved.duration) $('#duration').value = saved.duration;
+  if (saved.shape) $('#shape').value = saved.shape;
+  if (saved.total) $('#total').value = saved.total;
+  if (saved.concurrency) $('#concurrency').value = saved.concurrency;
+  if (saved.timeout) $('#timeout').value = saved.timeout;
+  if (saved.maxTokens) $('#max-tokens').value = saved.maxTokens;
+  if (saved.stream) $('#stream').checked = true;
+}
+
+function bindEvents() {
+  $('#run-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    startRun(false);
+  });
+  $('#probe-btn').addEventListener('click', () => startRun(true));
+  $('#cancel-btn').addEventListener('click', cancelRun);
+  $('#toggle-key').addEventListener('click', () => {
+    const input = $('#api-key');
+    input.type = input.type === 'password' ? 'text' : 'password';
+  });
+  $('#models-all').addEventListener('click', () => {
+    $$('#models input').forEach((input) => { input.checked = true; });
+    saveSettings();
+  });
+  $('#models-none').addEventListener('click', () => {
+    $$('#models input').forEach((input) => { input.checked = false; });
+    saveSettings();
+  });
+  $('#levels').addEventListener('click', (event) => {
+    const chip = event.target.closest('.chip');
+    if (!chip) return;
+    chip.setAttribute('aria-pressed', String(chip.getAttribute('aria-pressed') !== 'true'));
+    updateMixPercents();
+    saveSettings();
+  });
+  $('#mix').addEventListener('change', () => {
+    updateMixPercents();
+    saveSettings();
+  });
+  $('#modes').addEventListener('click', (event) => {
+    const button = event.target.closest('.mode-btn');
+    if (!button) return;
+    setMode(button.dataset.mode);
+    applyDispatchUI();
+    saveSettings();
+  });
+  $('#duration').addEventListener('input', applyDispatchUI);
+  $('#shape').addEventListener('change', () => {
+    applyDispatchUI();
+    saveSettings();
+  });
+  $('#total').addEventListener('input', applyDispatchUI);
+  $('#concurrency').addEventListener('input', applyDispatchUI);
+  $('#base-url').addEventListener('input', () => {
+    updateEndpointLabel();
+    saveSettings();
+  });
+  $('#run-form').addEventListener('input', saveSettings);
+  $('#run-form').addEventListener('change', saveSettings);
+  $('#reset-btn').addEventListener('click', () => {
+    if (state.running) return;
+    resetDisplay();
+    render(true);
+  });
+  $('#export-json').addEventListener('click', exportJson);
+  $('#export-csv').addEventListener('click', exportCsv);
+  $$('.tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      state.tab = tab.dataset.tab;
+      $$('.tab').forEach((item) => {
+        const active = item === tab;
+        item.classList.toggle('active', active);
+        item.setAttribute('aria-selected', String(active));
+      });
+      ['requests', 'models', 'levels'].forEach((name) => {
+        $('#tab-' + name).hidden = name !== state.tab;
+      });
+      renderTables();
+    });
+  });
+  $('#latency-chart').addEventListener('pointermove', onLatencyHover);
+  $('#latency-chart').addEventListener('pointerleave', () => {
+    $('#latency-tip').hidden = true;
+  });
+  document.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault();
+      if (!state.running && !state.expecting) startRun(false);
+    }
+  });
+}
+
+function connectEvents() {
+  if (!window.EventSource) {
+    setStatus('cancelled', 'no SSE');
+    return;
+  }
+  const source = new EventSource('/api/events');
+  source.onopen = () => {
+    state.sseOpen = true;
+    $('#sse-dot').classList.add('live');
+    syncState();
+  };
+  source.onerror = () => {
+    state.sseOpen = false;
+    $('#sse-dot').classList.remove('live');
+  };
+  source.onmessage = (message) => {
+    let event;
+    try {
+      event = JSON.parse(message.data);
+    } catch {
+      return;
+    }
+    handleEvent(event);
+  };
+}
+
+function connectFallbackPoll() {
+  setInterval(() => {
+    if (!state.sseOpen && !state.expecting) syncState();
+  }, 2000);
+}
+
+async function syncState() {
+  if (state.expecting) return;
+  try {
+    const response = await fetch('/api/state', { cache: 'no-store' });
+    if (!response.ok) return;
+    const snapshot = await response.json();
+    if (snapshot && snapshot.run_id) mergeState(snapshot);
+  } catch {
+    /* server might be shutting down */
+  }
+}
+
+function mergeState(snapshot) {
+  const sameRun = state.runId === snapshot.run_id;
+  if (!sameRun) {
+    state.runId = snapshot.run_id;
+    state.results = [];
+    state.seen.clear();
+    state.runModels = snapshot.models || [];
+    state.plan = [];
+    state.arrivals = [];
+  }
+  state.mode = snapshot.mode || (snapshot.concurrency === 0 ? 'burst' : 'paced');
+  state.duration = snapshot.duration || 0;
+  state.shape = snapshot.shape || 'mixed';
+  state.plan = Array.isArray(snapshot.plan) ? snapshot.plan : state.plan;
+  state.arrivals = Array.isArray(snapshot.arrivals) ? snapshot.arrivals : state.arrivals;
+  state.total = snapshot.total || state.total;
+  state.concurrency = snapshot.concurrency || 0;
+  state.workers = snapshot.workers || 0;
+  state.stream = Boolean(snapshot.stream);
+  state.startedAt = snapshot.started_at || state.startedAt;
+  state.finishedAt = snapshot.finished_at || 0;
+  state.running = Boolean(snapshot.running);
+  state.cancelled = Boolean(snapshot.cancelled);
+
+  for (const result of snapshot.results || []) {
+    if (!state.seen.has(result.id)) {
+      state.seen.add(result.id);
+      state.results.push(result);
+    }
+  }
+  state.inflight.clear();
+  for (const item of snapshot.inflight || []) state.inflight.set(item.id, item);
+
+  if (state.running) {
+    const label = state.mode === 'realistic' ? 'realistic' : state.mode === 'burst' ? 'burst' : 'running';
+    setStatus('running', label);
+    startTick();
+  } else if (state.results.length || snapshot.total) {
+    const failed = state.results.filter((result) => !result.ok).length;
+    setStatus(state.cancelled ? 'cancelled' : 'done',
+      state.cancelled ? 'cancelled' : failed ? `done \u00b7 ${failed} failed` : 'done');
+    stopTick();
+  }
+  scheduleRender(true);
+}
+
+function handleEvent(event) {
+  switch (event.type) {
+    case 'run_started': {
+      state.runId = event.run_id;
+      state.expecting = false;
+      state.running = true;
+      state.cancelled = false;
+      state.mode = event.mode || (event.concurrency === 0 ? 'burst' : 'paced');
+      state.duration = event.duration || 0;
+      state.shape = event.shape || 'mixed';
+      state.plan = Array.isArray(event.plan) ? event.plan : [];
+      state.arrivals = Array.isArray(event.arrivals) ? event.arrivals : [];
+      state.total = event.total || 0;
+      state.concurrency = event.concurrency || 0;
+      state.workers = event.workers || 0;
+      state.stream = Boolean(event.stream);
+      state.startedAt = event.started_at || Date.now() / 1000;
+      state.finishedAt = 0;
+      state.results = [];
+      state.seen.clear();
+      state.inflight.clear();
+      state.runModels = event.models || [];
+      clearError();
+      const label = state.mode === 'realistic' ? 'realistic' : state.mode === 'burst' ? 'burst' : 'running';
+      setStatus('running', label);
+      startTick();
+      scheduleRender(true);
+      break;
+    }
+    case 'request_started': {
+      if (event.run_id !== state.runId) return;
+      state.inflight.set(event.id, event);
+      scheduleRender(true);
+      break;
+    }
+    case 'request_finished': {
+      if (event.run_id !== state.runId) return;
+      state.inflight.delete(event.id);
+      if (!state.seen.has(event.id)) {
+        state.seen.add(event.id);
+        state.results.push(event);
+      }
+      scheduleRender(true);
+      break;
+    }
+    case 'run_finished': {
+      if (event.run_id !== state.runId) return;
+      state.running = false;
+      state.finishedAt = event.finished_at || Date.now() / 1000;
+      for (const item of state.inflight.values()) {
+        if (state.seen.has(item.id)) continue;
+        state.seen.add(item.id);
+        state.results.push({
+          ...item,
+          ok: false,
+          status: null,
+          latency_ms: null,
+          ttft_ms: null,
+          completion_tokens: 0,
+          tokens_estimated: true,
+          tokens_per_s: null,
+          error: 'cancelled',
+          preview: '',
+          finished_at: state.finishedAt,
+        });
+      }
+      state.inflight.clear();
+      const failed = state.results.filter((result) => !result.ok).length;
+      if (event.cancelled) {
+        setStatus('cancelled', 'cancelled');
+      } else {
+        setStatus('done', failed ? `done \u00b7 ${failed} failed` : 'done');
+      }
+      stopTick();
+      scheduleRender(true);
+      break;
+    }
+  }
+}
+
+function resetDisplay() {
+  state.runId = null;
+  state.expecting = false;
+  state.running = false;
+  state.cancelled = false;
+  state.mode = currentMode();
+  state.duration = clampInt($('#duration').value, 5, 600, 60);
+  state.shape = $('#shape').value;
+  state.total = 0;
+  state.concurrency = 0;
+  state.workers = 0;
+  state.startedAt = 0;
+  state.finishedAt = 0;
+  state.results = [];
+  state.inflight.clear();
+  state.seen.clear();
+  state.runModels = [];
+  state.plan = [];
+  state.arrivals = [];
+  state.chartPoints = [];
+  state.latencyGeom = null;
+  stopTick();
+  $('#latency-tip').hidden = true;
+  setStatus('idle', 'idle');
+}
+
+function collectConfig(probe) {
+  const models = $$('#models input:checked').map((input) => input.value);
+  const levels = $$('#levels .chip[aria-pressed="true"]').map((chip) => chip.dataset.level);
+  if (!models.length) {
+    showError('Select at least one model.');
+    return null;
+  }
+  if (!levels.length) {
+    showError('Select at least one prompt level.');
+    return null;
+  }
+  const key = $('#api-key').value.trim();
+  if (!key && !state.cfg.has_env_key) {
+    showError('Add an API key, or set PROXY_API_KEY before starting the server.');
+    return null;
+  }
+  const baseUrl = $('#base-url').value.trim() || state.cfg.base_url;
+  try {
+    new URL(baseUrl);
+  } catch {
+    showError('Base URL is not a valid URL.');
+    return null;
+  }
+
+  const mode = currentMode();
+  const total = clampInt($('#total').value, 1, state.cfg.max_requests || 500, 50);
+  const concurrency = mode === 'paced' ? clampInt($('#concurrency').value, 1, total, 5) : 0;
+  const duration = clampInt($('#duration').value, 5, 600, 60);
+  const shape = $('#shape').value;
+  const timeout = clampInt($('#timeout').value, 5, 600, 180);
+  const maxTokensRaw = $('#max-tokens').value.trim();
+
+  return {
+    base_url: baseUrl,
+    api_key: key,
+    models: probe ? [models[0]] : models,
+    levels: probe ? ['trivial'] : levels,
+    mix: $('#mix').value,
+    assignment: $('#assignment').value,
+    mode: probe ? 'paced' : mode,
+    duration: !probe && mode === 'realistic' ? duration : 0,
+    shape: mode === 'realistic' ? shape : 'mixed',
+    total: probe ? 1 : total,
+    concurrency: probe ? 1 : concurrency,
+    timeout,
+    max_tokens: probe ? 32 : maxTokensRaw === '' ? null : clampInt(maxTokensRaw, 8, 8192, 128),
+    stream: $('#stream').checked,
+  };
+}
+
+async function startRun(probe) {
+  if (state.running || state.expecting) return;
+  clearError();
+  const config = collectConfig(probe);
+  if (!config) return;
+
+  resetDisplay();
+  state.expecting = true;
+  state.mode = config.mode;
+  state.duration = config.duration;
+  state.shape = config.shape;
+  state.total = config.total;
+  setStatus('starting', 'starting\u2026');
+  scheduleRender(true);
+
+  let payload;
+  try {
+    const response = await fetch('/api/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(config),
+    });
+    payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || 'HTTP ' + response.status);
+  } catch (error) {
+    state.expecting = false;
+    resetDisplay();
+    render(true);
+    showError(error.message || String(error));
+    setTimeout(syncState, 800);
+    return;
+  }
+
+  state.expecting = false;
+  state.runId = payload.run_id;
+  if (!state.running) {
+    state.running = true;
+    state.startedAt = Date.now() / 1000;
+    state.total = payload.total || state.total;
+    const label = state.mode === 'realistic' ? 'realistic' : state.mode === 'burst' ? 'burst' : 'running';
+    setStatus('running', label);
+    startTick();
+  }
+  saveSettings();
+  scheduleRender(true);
+}
+
+async function cancelRun() {
+  try {
+    await fetch('/api/cancel', { method: 'POST' });
+    $('#cancel-btn').disabled = true;
+    $('#status-pill').textContent = 'cancelling\u2026';
+  } catch (error) {
+    showError('Could not cancel: ' + error.message);
+  }
+}
+
+function startTick() {
+  if (!tickTimer) tickTimer = setInterval(() => scheduleRender(false), 250);
+  if (!tableTimer) {
+    tableTimer = setInterval(() => {
+      if (state.running && (state.inflight.size || state.mode === 'realistic')) {
+        scheduleRender(true);
+      }
+    }, 1000);
+  }
+}
+
+function stopTick() {
+  if (tickTimer) clearInterval(tickTimer);
+  if (tableTimer) clearInterval(tableTimer);
+  tickTimer = null;
+  tableTimer = null;
+}
+
+function computeStats() {
+  const finished = state.results;
+  const ok = finished.filter((result) => result.ok);
+  const latencies = ok.map((result) => result.latency_ms).filter((value) => typeof value === 'number');
+  const now = state.running ? Date.now() / 1000 : state.finishedAt || Date.now() / 1000;
+  const elapsed = state.startedAt ? Math.max(0, now - state.startedAt) : 0;
+  return {
+    done: finished.length,
+    total: state.total,
+    inflight: state.inflight.size,
+    failed: finished.length - ok.length,
+    queued: Math.max(0, state.total - finished.length - state.inflight.size),
+    elapsed,
+    rps: elapsed > 0 ? finished.length / elapsed : 0,
+    p50: pct(latencies, 0.5),
+    p95: pct(latencies, 0.95),
+  };
+}
+
+function scheduleRender(withTables) {
+  if (withTables) rafWithTables = true;
+  if (rafPending) return;
+  rafPending = true;
+  requestAnimationFrame(() => {
+    rafPending = false;
+    const tables = rafWithTables;
+    rafWithTables = false;
+    render(tables);
+  });
+}
+
+function render(withTables) {
+  renderStats();
+  renderProgress();
+  renderModeLabels();
+  renderTrafficNote();
+  renderLegend();
+  renderCharts();
+  if (withTables) {
+    renderTables();
+    renderExports();
+  }
+}
+
+function renderTrafficNote() {
+  const note = $('#traffic-note');
+  if (!state.runId || state.mode !== 'realistic' || !state.arrivals.length) {
+    note.hidden = true;
+    note.textContent = '';
+    return;
+  }
+  const now = state.running ? Date.now() / 1000 : state.finishedAt || Date.now() / 1000;
+  const elapsed = state.startedAt ? Math.max(0, now - state.startedAt) : 0;
+  const sent = state.results.length + state.inflight.size;
+  const future = state.arrivals.filter((at) => at > elapsed + 0.05);
+  const parts = [
+    '<b>realistic</b>',
+    `${Math.round(state.duration)}s`,
+    esc(state.shape),
+    `${sent}/${state.total} sent`,
+  ];
+  if (state.running) {
+    if (future.length) {
+      parts.push(`<span class="next">next in ${Math.max(0, future[0] - elapsed).toFixed(1)}s</span>`);
+      parts.push(`${future.length} waiting`);
+    } else {
+      parts.push('<span class="next">dispatching tail</span>');
+    }
+  } else {
+    parts.push(state.cancelled ? 'cancelled' : 'complete');
+  }
+  note.innerHTML = parts.join('<span>\u00b7</span>');
+  note.hidden = false;
+}
+
+function renderStats() {
+  const stats = computeStats();
+  $('#k-done').innerHTML = `${stats.done}<span class="k-sub">/ ${stats.total}</span>`;
+  $('#k-inflight').textContent = stats.inflight;
+  $('#k-queued').textContent = stats.queued;
+  const failed = $('#k-failed');
+  failed.textContent = stats.failed;
+  failed.classList.toggle('bad', stats.failed > 0);
+  $('#k-elapsed').textContent = fmtSeconds(stats.elapsed);
+  $('#k-rps').innerHTML = `${stats.rps.toFixed(1)}<span class="k-sub">req/s</span>`;
+  $('#k-p50').textContent = fmtMs(stats.p50);
+  $('#k-p95').textContent = fmtMs(stats.p95);
+}
+
+function renderProgress() {
+  const fill = $('#progress-fill');
+  const ratio = state.total ? Math.min(1, state.results.length / state.total) : 0;
+  fill.style.width = (ratio * 100).toFixed(2) + '%';
+  fill.classList.toggle('cancelled', state.cancelled);
+}
+
+function renderLegend() {
+  const models = [];
+  const add = (model) => {
+    if (model && !models.includes(model)) models.push(model);
+  };
+  state.runModels.forEach(add);
+  state.results.forEach((result) => add(result.model));
+  state.inflight.forEach((item) => add(item.model));
+  $('#latency-legend').innerHTML = models.slice(0, 8).map((model) => `
+    <span title="${esc(model)}"><i style="color:${colorFor(model)}"></i>${esc(shortModel(model))}</span>
+  `).join('');
+}
+
+function renderExports() {
+  const hasResults = state.results.length > 0;
+  $('#export-json').disabled = !hasResults;
+  $('#export-csv').disabled = !hasResults;
+  $('#reset-btn').disabled = !hasResults || state.running;
+}
+
+function renderTables() {
+  if (state.tab === 'requests') {
+    $('#tab-requests').innerHTML = requestsTable();
+  } else if (state.tab === 'models') {
+    $('#tab-models').innerHTML = groupsTable('model');
+  } else {
+    $('#tab-levels').innerHTML = groupsTable('level');
+  }
+}
+
+function requestsTable() {
+  const rows = [];
+  const startedSeqs = new Set();
+  for (const result of state.results) startedSeqs.add(result.seq);
+  for (const item of state.inflight.values()) startedSeqs.add(item.seq);
+
+  if (state.mode === 'realistic' && state.running && state.plan.length) {
+    const now = Date.now() / 1000;
+    const elapsed = state.startedAt ? Math.max(0, now - state.startedAt) : 0;
+    const waiting = state.plan
+      .filter((item) => !startedSeqs.has(item.seq))
+      .sort((a, b) => (a.at || 0) - (b.at || 0));
+    for (const item of waiting.slice(0, 40)) {
+      const wait = Math.max(0, (item.at || 0) - elapsed);
+      const label = wait > 0.05 ? `arrives in ${wait.toFixed(1)}s` : 'arriving\u2026';
+      rows.push(`
+        <tr>
+          <td class="num">${item.seq}</td>
+          <td class="model-cell"><span class="model-dot" style="--c:${colorFor(item.model)};display:inline-block;margin-right:6px"></span>${esc(shortModel(item.model))}</td>
+          <td><span class="level-tag">${esc(levelLabel(item.level))}</span></td>
+          <td><span class="status-wait">scheduled</span></td>
+          <td class="num">\u2014</td>
+          <td class="num">\u2014</td>
+          <td class="num">\u2014</td>
+          <td class="num">\u2014</td>
+          <td class="preview">${label}</td>
+        </tr>`);
+    }
+  }
+
+  const inflight = [...state.inflight.values()].sort((a, b) => a.seq - b.seq);
+  for (const item of inflight.slice(0, 100)) {
+    rows.push(`
+      <tr>
+        <td class="num">${item.seq}</td>
+        <td class="model-cell"><span class="model-dot" style="--c:${colorFor(item.model)};display:inline-block;margin-right:6px"></span>${esc(shortModel(item.model))}</td>
+        <td><span class="level-tag">${esc(levelLabel(item.level))}</span></td>
+        <td><span class="status-run">running</span></td>
+        <td class="num">\u2014</td>
+        <td class="num">\u2014</td>
+        <td class="num">\u2014</td>
+        <td class="num">\u2014</td>
+        <td class="preview">waiting for response\u2026</td>
+      </tr>`);
+  }
+
+  const finished = [...state.results].reverse();
+  for (const result of finished.slice(0, 400)) {
+    const ok = result.ok;
+    const status = ok
+      ? `<span class="status-ok">${result.status || 200}</span>`
+      : `<span class="status-bad" title="${esc(result.error || '')}">${result.status || 'ERR'}</span>`;
+    const tokens = result.completion_tokens === null || result.completion_tokens === undefined
+      ? '\u2014'
+      : (result.tokens_estimated ? '~' : '') + fmtNum(result.completion_tokens);
+    const preview = ok ? result.preview : (result.error || 'error');
+    const speed = result.tokens_per_s ? result.tokens_per_s.toFixed(1) : '\u2014';
+    const tokenTitle = `prompt ${fmtNum(result.prompt_tokens)}, completion ${fmtNum(result.completion_tokens)}, total ${fmtNum(result.total_tokens)}`;
+    rows.push(`
+      <tr>
+        <td class="num">${result.seq}</td>
+        <td class="model-cell" title="${esc(result.model)}"><span class="model-dot" style="--c:${colorFor(result.model)};display:inline-block;margin-right:6px"></span>${esc(shortModel(result.model))}</td>
+        <td><span class="level-tag">${esc(levelLabel(result.level))}</span></td>
+        <td>${status}</td>
+        <td class="num" title="total round trip">${fmtMs(result.latency_ms)}</td>
+        <td class="num" title="time to first token (streaming only)">${result.ttft_ms === null || result.ttft_ms === undefined ? '\u2014' : fmtMs(result.ttft_ms)}</td>
+        <td class="num" title="${esc(tokenTitle)}">${tokens}</td>
+        <td class="num">${speed}</td>
+        <td class="preview ${ok ? '' : 'failed'}" title="${esc(preview)}">${esc(preview)}</td>
+      </tr>`);
+  }
+
+  if (!rows.length) {
+    rows.push('<tr class="empty-row"><td colspan="9">No requests yet. Set a load and run a test.</td></tr>');
+  } else if (finished.length > 400) {
+    rows.push(`<tr class="empty-row"><td colspan="9">Showing the latest 400 of ${finished.length} finished requests.</td></tr>`);
+  }
+
+  return `
+    <table>
+      <thead><tr>
+        <th class="num">#</th><th>Model</th><th>Level</th><th>Status</th>
+        <th class="num">Latency</th><th class="num">TTFT</th><th class="num">Tokens</th>
+        <th class="num">Tok/s</th><th>Response</th>
+      </tr></thead>
+      <tbody>${rows.join('')}</tbody>
+    </table>`;
+}
+
+function groupRows(results) {
+  const ok = results.filter((result) => result.ok);
+  const latencies = ok.map((result) => result.latency_ms).filter((value) => typeof value === 'number');
+  const speeds = ok.map((result) => result.tokens_per_s).filter((value) => typeof value === 'number');
+  const completion = ok.map((result) => result.completion_tokens).filter((value) => typeof value === 'number');
+  return {
+    count: results.length,
+    ok: ok.length,
+    failed: results.length - ok.length,
+    avg: latencies.length ? latencies.reduce((sum, value) => sum + value, 0) / latencies.length : null,
+    p50: pct(latencies, 0.5),
+    p95: pct(latencies, 0.95),
+    max: latencies.length ? Math.max(...latencies) : null,
+    speed: speeds.length ? speeds.reduce((sum, value) => sum + value, 0) / speeds.length : null,
+    tokens: completion.length ? completion.reduce((sum, value) => sum + value, 0) / completion.length : null,
+  };
+}
+
+function groupsTable(kind) {
+  const groups = new Map();
+  for (const result of state.results) {
+    const key = kind === 'model' ? result.model : result.level;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(result);
+  }
+  if (!groups.size) {
+    return `<table><thead><tr><th>${kind === 'model' ? 'Model' : 'Level'}</th><th class="num">Requests</th></tr></thead>
+      <tbody><tr class="empty-row"><td colspan="9">No results yet.</td></tr></tbody></table>`;
+  }
+
+  const entries = [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
+  const rows = entries.map(([key, results]) => {
+    const stats = groupRows(results);
+    const label = kind === 'model'
+      ? `<span class="model-dot" style="--c:${colorFor(key)};display:inline-block;margin-right:6px"></span><span title="${esc(key)}">${esc(shortModel(key))}</span>`
+      : `<span class="level-tag">${esc(levelLabel(key))}</span>`;
+    return `
+      <tr>
+        <td class="model-cell">${label}</td>
+        <td class="num">${stats.count}</td>
+        <td class="num">${stats.ok}</td>
+        <td class="num ${stats.failed ? 'status-bad' : ''}">${stats.failed}</td>
+        <td class="num">${fmtMs(stats.avg)}</td>
+        <td class="num">${fmtMs(stats.p50)}</td>
+        <td class="num">${fmtMs(stats.p95)}</td>
+        <td class="num">${fmtMs(stats.max)}</td>
+        <td class="num">${stats.speed ? stats.speed.toFixed(1) : '\u2014'}</td>
+        <td class="num">${stats.tokens ? Math.round(stats.tokens) : '\u2014'}</td>
+      </tr>`;
+  }).join('');
+
+  const head = kind === 'model' ? 'Model' : 'Level';
+  return `
+    <table>
+      <thead><tr>
+        <th>${head}</th><th class="num">Reqs</th><th class="num">OK</th><th class="num">Failed</th>
+        <th class="num">Avg</th><th class="num">p50</th><th class="num">p95</th>
+        <th class="num">Max</th><th class="num">Tok/s</th><th class="num">Tokens</th>
+      </tr></thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+}
+
+function prepCanvas(canvas) {
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width < 10 || rect.height < 10) return null;
+  const width = Math.round(rect.width);
+  const height = Math.round(rect.height);
+  const dpr = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  return { ctx, w: width, h: height };
+}
+
+function renderCharts() {
+  renderLatencyChart();
+  renderConcurrencyChart();
+}
+
+function renderLatencyChart() {
+  const canvas = $('#latency-chart');
+  const prep = prepCanvas(canvas);
+  if (!prep) return;
+  const { ctx, w, h } = prep;
+  const pad = { l: 48, r: 10, t: 10, b: 20 };
+  const plotW = Math.max(1, w - pad.l - pad.r);
+  const plotH = Math.max(1, h - pad.t - pad.b);
+
+  const now = Date.now() / 1000;
+  const t0 = state.startedAt || now - 1;
+  const t1 = state.finishedAt || (state.running ? now : t0 + 1);
+  const span = Math.max(1, t1 - t0);
+
+  const latencies = state.results
+    .map((result) => result.latency_ms)
+    .filter((value) => typeof value === 'number' && value >= 0);
+  const maxLatency = latencies.length ? Math.max(...latencies) : 1000;
+  const yMax = niceMax(Math.max(100, maxLatency) * 1.08);
+
+  ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.lineWidth = 1;
+  ctx.fillStyle = '#62707f';
+
+  for (let i = 0; i <= 4; i += 1) {
+    const y = pad.t + (plotH * i) / 4;
+    ctx.strokeStyle = i === 4 ? '#27313d' : '#1b232c';
+    ctx.beginPath();
+    ctx.moveTo(pad.l, y + 0.5);
+    ctx.lineTo(w - pad.r, y + 0.5);
+    ctx.stroke();
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(fmtAxisMs(yMax * (1 - i / 4)), pad.l - 6, y);
+  }
+
+  for (let i = 0; i <= 4; i += 1) {
+    const x = pad.l + (plotW * i) / 4;
+    ctx.strokeStyle = '#161d25';
+    ctx.beginPath();
+    ctx.moveTo(x + 0.5, pad.t);
+    ctx.lineTo(x + 0.5, pad.t + plotH);
+    ctx.stroke();
+    ctx.textAlign = i === 0 ? 'left' : i === 4 ? 'right' : 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#5b6876';
+    ctx.fillText((span * i / 4).toFixed(span < 6 ? 1 : 0) + 's', x, h - pad.b + 5);
+  }
+
+  state.chartPoints = [];
+  for (const result of state.results) {
+    if (typeof result.latency_ms !== 'number') continue;
+    const relative = ((result.finished_at || t1) - t0) / span;
+    const x = pad.l + plotW * Math.min(1, Math.max(0, relative));
+    const y = pad.t + plotH * (1 - Math.min(1, result.latency_ms / yMax));
+    const color = result.ok ? colorFor(result.model) : '#e0777d';
+    ctx.beginPath();
+    ctx.arc(x, y, result.ok ? 3 : 3.3, 0, Math.PI * 2);
+    ctx.globalAlpha = 0.92;
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    if (!result.ok) {
+      ctx.beginPath();
+      ctx.arc(x, y, 5.2, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(224,119,125,.55)';
+      ctx.stroke();
+    }
+    state.chartPoints.push({ x, y, result });
+  }
+
+  if (!state.results.length && !state.inflight.size) {
+    ctx.fillStyle = '#4e5b69';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.fillText('Run a test to plot latency per request', pad.l + plotW / 2, pad.t + plotH / 2);
+  }
+
+  state.latencyGeom = { pad, plotW, plotH, t0, span, yMax, w, h };
+}
+
+function onLatencyHover(event) {
+  const geom = state.latencyGeom;
+  const tip = $('#latency-tip');
+  if (!geom || !state.chartPoints.length) {
+    tip.hidden = true;
+    return;
+  }
+  const rect = event.currentTarget.getBoundingClientRect();
+  const mouseX = event.clientX - rect.left;
+  const mouseY = event.clientY - rect.top;
+  let nearest = null;
+  let best = 100;
+  for (const point of state.chartPoints) {
+    const dx = point.x - mouseX;
+    const dy = point.y - mouseY;
+    const distance = dx * dx + dy * dy;
+    if (distance < best) {
+      best = distance;
+      nearest = point;
+    }
+  }
+  if (!nearest || best > 144) {
+    tip.hidden = true;
+    return;
+  }
+  const result = nearest.result;
+  const tokens = result.completion_tokens === null || result.completion_tokens === undefined
+    ? '\u2014'
+    : (result.tokens_estimated ? '~' : '') + result.completion_tokens;
+  tip.innerHTML = `
+    <b>${fmtMs(result.latency_ms)}</b> \u00b7 ${esc(shortModel(result.model))} \u00b7 ${esc(levelLabel(result.level))}<br>
+    #${result.seq} \u00b7 ${result.status || (result.ok ? 200 : 'ERR')} \u00b7 ${tokens} tok
+    ${result.ttft_ms ? ` \u00b7 ttft ${fmtMs(result.ttft_ms)}` : ''}
+  `;
+  tip.style.left = Math.max(60, Math.min(geom.w - 60, nearest.x)) + 'px';
+  tip.style.top = Math.max(30, nearest.y) + 'px';
+  tip.hidden = false;
+}
+
+function renderConcurrencyChart() {
+  const canvas = $('#concurrency-chart');
+  const prep = prepCanvas(canvas);
+  if (!prep) return;
+  const { ctx, w, h } = prep;
+  const pad = { l: 30, r: 8, t: 10, b: 18 };
+  const plotW = Math.max(1, w - pad.l - pad.r);
+  const plotH = Math.max(1, h - pad.t - pad.b);
+
+  const now = Date.now() / 1000;
+  const t0 = state.startedAt || now - 1;
+  const planned = state.mode === 'realistic' && state.duration ? state.duration : 0;
+  const t1 = planned && !state.cancelled
+    ? t0 + planned
+    : state.finishedAt || (state.running ? Math.max(now, t0 + planned) : t0 + 1);
+  const span = Math.max(1, t1 - t0);
+
+  const events = [];
+  for (const result of state.results) {
+    if (result.started_at) events.push([result.started_at, 1]);
+    if (result.finished_at) events.push([result.finished_at, -1]);
+  }
+  for (const item of state.inflight.values()) {
+    if (item.started_at) events.push([item.started_at, 1]);
+  }
+  events.sort((a, b) => a[0] - b[0]);
+
+  const samples = 140;
+  const counts = [];
+  let cursor = 0;
+  let current = 0;
+  for (let i = 0; i <= samples; i += 1) {
+    const t = t0 + (span * i) / samples;
+    while (cursor < events.length && events[cursor][0] <= t) {
+      current += events[cursor][1];
+      cursor += 1;
+    }
+    counts.push(Math.max(0, current));
+  }
+
+  const limit = state.concurrency || 0;
+  const peak = Math.max(0, ...counts);
+  const yMax = Math.max(1, niceMax(Math.max(1, peak, limit) * 1.18));
+
+  ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.lineWidth = 1;
+  ctx.fillStyle = '#62707f';
+  for (let i = 0; i <= 2; i += 1) {
+    const y = pad.t + (plotH * i) / 2;
+    ctx.strokeStyle = i === 2 ? '#27313d' : '#1b232c';
+    ctx.beginPath();
+    ctx.moveTo(pad.l, y + 0.5);
+    ctx.lineTo(w - pad.r, y + 0.5);
+    ctx.stroke();
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(Math.round(yMax * (1 - i / 2))), pad.l - 5, y);
+  }
+
+  const points = counts.map((count, index) => ({
+    x: pad.l + (plotW * index) / samples,
+    y: pad.t + plotH * (1 - Math.min(1, count / yMax)),
+  }));
+  const baseline = pad.t + plotH;
+
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, baseline);
+  for (const point of points) ctx.lineTo(point.x, point.y);
+  ctx.lineTo(points[points.length - 1].x, baseline);
+  ctx.closePath();
+  const gradient = ctx.createLinearGradient(0, pad.t, 0, baseline);
+  gradient.addColorStop(0, 'rgba(232,185,106,.32)');
+  gradient.addColorStop(1, 'rgba(232,185,106,.015)');
+  ctx.fillStyle = gradient;
+  ctx.fill();
+
+  ctx.beginPath();
+  points.forEach((point, index) => {
+    if (index === 0) ctx.moveTo(point.x, point.y);
+    else ctx.lineTo(point.x, point.y);
+  });
+  ctx.strokeStyle = '#e8b96a';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  if (state.arrivals.length) {
+    ctx.strokeStyle = 'rgba(127,180,202,.5)';
+    ctx.lineWidth = 1;
+    for (const at of state.arrivals) {
+      const relative = at / span;
+      if (relative < 0 || relative > 1) continue;
+      const x = pad.l + plotW * relative;
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, baseline);
+      ctx.lineTo(x + 0.5, baseline - 4);
+      ctx.stroke();
+    }
+  }
+
+  if (limit > 0 && limit <= yMax) {
+    const y = pad.t + plotH * (1 - limit / yMax);
+    ctx.setLineDash([3, 4]);
+    ctx.strokeStyle = 'rgba(127,180,202,.5)';
+    ctx.beginPath();
+    ctx.moveTo(pad.l, y);
+    ctx.lineTo(w - pad.r, y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  const mode = displayMode();
+  const suffix = mode === 'paced' && limit > 0
+    ? ` \u00b7 limit ${limit}`
+    : mode === 'realistic' ? ' \u00b7 ticks = arrivals' : ' \u00b7 burst';
+  $('#peak-label').textContent = peak || state.running ? `peak ${peak}` + suffix : '';
+
+  if (!state.results.length && !state.inflight.size) {
+    ctx.fillStyle = '#4e5b69';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.fillText('Concurrency over time', pad.l + plotW / 2, pad.t + plotH / 2);
+  }
+
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#5b6876';
+  ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillText(span.toFixed(span < 6 ? 1 : 0) + 's', w - pad.r, h - pad.b + 5);
+}
+
+function exportName(extension) {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  return `proxybench-${stamp}.${extension}`;
+}
+
+function download(filename, text, type) {
+  const blob = new Blob([text], { type });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function exportJson() {
+  if (!state.results.length) return;
+  const payload = {
+    exported_at: new Date().toISOString(),
+    target: $('#base-url').value.trim(),
+    run_id: state.runId,
+    started_at: state.startedAt,
+    finished_at: state.finishedAt,
+    total: state.total,
+    mode: state.mode,
+    duration: state.duration,
+    shape: state.shape,
+    concurrency: state.mode === 'paced' ? state.concurrency : null,
+    arrival_schedule: state.arrivals,
+    stream: state.stream,
+    models: state.runModels,
+    levels: $$('#levels .chip[aria-pressed="true"]').map((chip) => chip.dataset.level),
+    results: state.results,
+  };
+  download(exportName('json'), JSON.stringify(payload, null, 2), 'application/json');
+}
+
+const CSV_COLUMNS = [
+  'seq', 'id', 'model', 'model_served', 'level', 'arrival_at', 'ok', 'status', 'latency_ms',
+  'ttft_ms', 'prompt_tokens', 'completion_tokens', 'total_tokens', 'tokens_per_s',
+  'tokens_estimated', 'error', 'request_id', 'started_at', 'finished_at', 'preview',
+];
+
+function csvCell(value) {
+  if (value === null || value === undefined) return '';
+  const text = String(value);
+  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function exportCsv() {
+  if (!state.results.length) return;
+  const lines = [CSV_COLUMNS.join(',')];
+  for (const result of state.results) {
+    lines.push(CSV_COLUMNS.map((column) => csvCell(result[column])).join(','));
+  }
+  download(exportName('csv'), lines.join('\n'), 'text/csv');
+}
+
+boot();
+
+
+
+
+</script>
+
+</body>
+</html>
