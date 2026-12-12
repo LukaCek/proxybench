@@ -132,3 +132,24 @@ class ReliabilityTests(unittest.TestCase):
         self.assertNotIn("test-key",json.dumps(out))
         r.suite_archive.append(r._export_run())
         self.assertEqual(len(r.export_snapshot()["results"]),2)
+
+    def test_http_compute_error_header(self):
+        cfg=self.config()
+        runner=self.runner(cfg)
+        task=pb.make_tasks(cfg)[0]
+        class Response(io.BytesIO):
+            status=502
+            def getheader(self,k):
+                return {"x-request-id":"a"*32,"x-compute-error":"worker_runtime_not_ready"}.get(k)
+        class Connection:
+            def request(self,*a,**kw): pass
+            def getresponse(self):
+                return Response(b'{"detail":"Compute inference worker runtime not ready"}')
+            def close(self): pass
+        with patch.object(runner,"_new_conn",return_value=Connection()):
+            runner._run_task(task,cfg,{"conn":None})
+        out=runner.results[0]
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["request_id"],"a"*32)
+        self.assertEqual(out["error_code"],"worker_runtime_not_ready")
+        self.assertEqual(out["dispatch_attempts"],1)
