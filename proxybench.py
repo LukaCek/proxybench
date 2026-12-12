@@ -28,6 +28,8 @@ import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
+from proxybench_reliability import (parse_seed, prompt_hash, public_config, plan_hash,
+    read_sse, read_json_completion, classify_http, send_once, summarize, ResponseFailure)
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 UI_FILE = os.path.join(APP_DIR, "ui.html")
@@ -287,7 +289,7 @@ def make_schedule(total, duration, shape, rng):
 
 
 def make_tasks(cfg):
-    rng = random.Random()
+    rng = random.Random(cfg["seed"])
     weights = [level_weight(level, cfg["mix"]) for level in cfg["levels"]]
     tasks = []
     for index in range(cfg["total"]):
@@ -306,7 +308,7 @@ def make_tasks(cfg):
             }
         )
     if cfg.get("mode") == "realistic":
-        offsets = make_schedule(len(tasks), cfg["duration"], cfg["shape"], rng)
+        offsets = make_schedule(len(tasks), cfg["duration"], cfg["shape"], random.Random(cfg["seed"] ^ 0x9E3779B9))
         for task, offset in zip(tasks, offsets):
             task["at"] = round(offset, 3)
     return tasks
@@ -380,6 +382,10 @@ def build_config(raw, insecure=False):
         else None
     )
 
+    try:
+        seed = parse_seed(raw.get("seed"))
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
     if insecure:
         ssl_context = ssl._create_unverified_context()
     else:
@@ -403,7 +409,8 @@ def build_config(raw, insecure=False):
         "concurrency": concurrency,
         "workers": workers,
         "max_tokens": max_tokens,
-        "timeout": clamp_float(raw.get("timeout"), 5, 600, 180),
+        "timeout": clamp_float(raw.get("timeout"), 5, 600, 600),
+        "seed": seed,
         "stream": bool(raw.get("stream")),
         "ssl_context": ssl_context,
     }
@@ -444,6 +451,8 @@ def error_message(raw, status):
     text = raw.decode("utf-8", "replace").strip()
     try:
         obj = json.loads(text)
+        if not isinstance(obj, dict):
+            return f"HTTP {status}"
         error = obj.get("error")
         if isinstance(error, dict):
             message = error.get("message") or error.get("code")
@@ -476,6 +485,8 @@ def make_plan(tasks):
             "model": task["model"],
             "level": task["level"],
             "at": task.get("at", 0.0),
+            "prompt_sha256": prompt_hash(task["prompt"]),
+            "max_tokens": task["max_tokens"],
         }
         for task in tasks
     ]
@@ -503,6 +514,7 @@ def test_meta(cfg, name, index, total):
         "shape": cfg["shape"],
         "levels": list(cfg["levels"]),
         "stream": cfg["stream"],
+        "config": public_config(cfg),
     }
 
 
@@ -570,6 +582,7 @@ class Runner:
         self.suite_total = 0
         self.suite_tests = []
         self.suite_runs = []
+        self.suite_archive = []
         self.suite_started_at = 0.0
         self.suite_finished_at = 0.0
 
@@ -601,7 +614,7 @@ class Runner:
 
     def _begin_run(self, cfg, tasks, meta, require_idle=False):
         with self.lock:
-            if require_idle and self.running:
+            if require_idle and (self.running or self.suite_active):
                 raise BusyError("A test is already running.")
             if self.suite_active and self.suite_cancelled:
                 raise CancelledError("The test suite was cancelled.")
@@ -614,6 +627,7 @@ class Runner:
                 self.suite_total = 0
                 self.suite_tests = []
                 self.suite_runs = []
+                self.suite_archive = []
                 self.suite_started_at = 0.0
                 self.suite_finished_at = 0.0
             self.running = True
@@ -634,6 +648,7 @@ class Runner:
             self.duration = cfg["duration"]
             self.shape = cfg["shape"]
             self.plan = make_plan(tasks)
+            self.plan_sha256 = plan_hash(cfg, self.plan)
             self.arrivals = (
                 [task.get("at", 0.0) for task in tasks]
                 if cfg["mode"] == "realistic"
@@ -676,6 +691,8 @@ class Runner:
                 "mix": cfg["mix"],
                 "stream": cfg["stream"],
                 "plan": plan,
+                "config": public_config(cfg),
+                "plan_sha256": self.plan_sha256,
                 "arrivals": arrivals,
                 "test": meta,
             }
@@ -708,7 +725,7 @@ class Runner:
         if not entries:
             raise ConfigError("A test suite needs at least one test.")
         with self.lock:
-            if self.running:
+            if self.running or self.suite_active:
                 raise BusyError("A test is already running.")
             self.running = True  # reserve the runner until the suite thread begins
             self.cancelled = False
@@ -727,6 +744,7 @@ class Runner:
                 for index, entry in enumerate(entries)
             ]
             self.suite_runs = []
+            self.suite_archive = []
             self.suite_started_at = time.time()
             self.suite_finished_at = 0.0
             suite_id = self.suite_id
@@ -779,6 +797,7 @@ class Runner:
                 summary = self._run_summary(meta, run_id, cancelled)
                 with self.lock:
                     self.suite_runs.append(summary)
+                    self.suite_archive.append(self._export_run())
                 self.emit(dict(summary))
                 if self.suite_cancelled:
                     break
@@ -799,7 +818,6 @@ class Runner:
             for result in results
             if result.get("ok") and isinstance(result.get("latency_ms"), (int, float))
         )
-        tokens = sum(result.get("completion_tokens") or 0 for result in results)
         elapsed = max(0.0, finished_at - started_at)
         return {
             "type": "suite_test_finished",
@@ -822,8 +840,7 @@ class Runner:
             "p95_ms": percentile(latencies, 0.95),
             "max_ms": latencies[-1] if latencies else None,
             "rps": round(done / elapsed, 2) if elapsed > 0 else None,
-            "completion_tokens": tokens,
-            "tokens_per_s": round(tokens / elapsed, 1) if elapsed > 0 else None,
+            **summarize(results, elapsed),
         }
 
     def _finish_suite(self, suite_id):
@@ -923,6 +940,8 @@ class Runner:
                 "models": cfg.get("models", []),
                 "levels": cfg.get("levels", []),
                 "plan": list(self.plan),
+                "config": public_config(cfg),
+                "plan_sha256": getattr(self, "plan_sha256", None),
                 "arrivals": list(self.arrivals),
                 "dispatched": self.dispatched,
                 "results": list(self.results),
@@ -942,6 +961,26 @@ class Runner:
                 if self.suite_id
                 else None,
             }
+
+    def _export_run(self):
+        # Caller holds the reentrant lock.
+        return {"run_id": self.run_id, "test": self.active_test,
+                "config": public_config(self.cfg or {}), "plan": list(self.plan),
+                "plan_sha256": getattr(self, "plan_sha256", None),
+                "results": list(self.results), "started_at": self.started_at,
+                "finished_at": self.finished_at}
+
+    def export_snapshot(self):
+        with self.lock:
+            state = self.snapshot()
+            runs = list(self.suite_archive)
+            current_belongs = not self.suite_id or (self.active_test or {}).get("suite_id") == self.suite_id
+            if self.run_id and current_belongs and not any(r["run_id"] == self.run_id for r in runs):
+                runs.append(self._export_run())
+            state["results"] = [item for run in runs for item in run["results"]]
+            state["run_plans"] = [{k: v for k, v in run.items() if k != "results"} for run in runs]
+            state.pop("inflight", None)
+            return state
 
     def _worker(self, cfg):
         state = {"conn": None}
@@ -1035,159 +1074,106 @@ class Runner:
     def _run_task(self, task, cfg, state):
         run_id = self.run_id
         task_id = f"{run_id}-{task['seq']}"
-        started_wall = time.time()
         meta = self.active_test or {}
         info = {
-            "id": task_id,
-            "seq": task["seq"],
-            "model": task["model"],
-            "level": task["level"],
-            "test_index": meta.get("index"),
-            "test_name": meta.get("name"),
-            "max_tokens": task["max_tokens"],
-            "prompt_chars": len(task["prompt"]),
-            "started_at": started_wall,
+            "id": task_id, "run_id": run_id, "seq": task["seq"],
+            "model": task["model"], "level": task["level"],
+            "test_index": meta.get("index"), "test_name": meta.get("name"),
+            "seed": cfg["seed"], "plan_sha256": self.plan_sha256,
+            "max_tokens": task["max_tokens"], "prompt_chars": len(task["prompt"]),
+            "prompt_sha256": prompt_hash(task["prompt"]), "started_at": time.time(),
             "arrival_at": task.get("at") if cfg["mode"] == "realistic" else None,
             "stream": cfg["stream"],
         }
         with self.lock:
             self.inflight[task_id] = info
-        self.emit({"type": "request_started", "run_id": run_id, **info})
-
-        result = {
-            **info,
-            "ok": False,
-            "status": None,
-            "latency_ms": None,
-            "ttft_ms": None,
-            "prompt_tokens": None,
-            "completion_tokens": None,
-            "total_tokens": None,
-            "tokens_estimated": False,
-            "tokens_per_s": None,
-            "model_served": None,
-            "request_id": None,
-            "error": None,
-            "preview": "",
-            "finished_at": None,
-        }
-
-        payload = {
-            "model": task["model"],
-            "stream": bool(cfg["stream"]),
-            "think": False,
-            "max_tokens": task["max_tokens"],
-            "messages": [{"role": "user", "content": task["prompt"]}],
-        }
+        self.emit({"type": "request_started", **info})
+        result = {**info, "ok": False, "status": None, "latency_ms": None,
+                  "ttft_ms": None, "prompt_tokens": None, "completion_tokens": None,
+                  "completion_tokens_estimated": None, "total_tokens": None,
+                  "tokens_estimated": False, "tokens_per_s": None,
+                  "model_served": None, "request_id": None, "cf_ray": None,
+                  "error": None, "error_kind": None, "error_code": None,
+                  "preview": "", "finished_at": None, "dispatch_attempts": 0,
+                  "dispatch_uncertain": False, "stream_done": None,
+                  "response_headers_ms": None, "first_sse_event_ms": None,
+                  "first_reasoning_ms": None, "last_output_ms": None,
+                  "heartbeat_count": 0, "sse_events": 0}
+        payload = {"model": task["model"], "stream": cfg["stream"], "think": False,
+                   "max_tokens": task["max_tokens"],
+                   "messages": [{"role": "user", "content": task["prompt"]}]}
+        if cfg["stream"]:
+            payload["stream_options"] = {"include_usage": True}
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {cfg['api_key']}",
-            "Accept": "text/event-stream" if cfg["stream"] else "application/json",
-            "Accept-Encoding": "identity",
-            "User-Agent": "proxybench/1.0",
-        }
-
-        conn = state.get("conn")
+        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {cfg['api_key']}",
+                   "Accept": "text/event-stream" if cfg["stream"] else "application/json",
+                   "Accept-Encoding": "identity", "User-Agent": "proxybench/2.0",
+                   "Connection": "close"}
+        conn = None
         resp = None
         t0 = time.perf_counter()
         try:
-            for attempt in range(2):
-                try:
-                    if conn is None:
-                        conn = self._new_conn(cfg)
-                        state["conn"] = conn
-                    with self.lock:
-                        self.conns[task_id] = conn
-                    t0 = time.perf_counter()
-                    conn.request("POST", cfg["path"], body=body, headers=headers)
-                    resp = conn.getresponse()
-                    break
-                except (
-                    http.client.RemoteDisconnected,
-                    http.client.CannotSendRequest,
-                    http.client.ResponseNotReady,
-                    ConnectionResetError,
-                    BrokenPipeError,
-                ):
-                    try:
-                        conn.close()
-                    except OSError:
-                        pass
-                    conn = None
-                    state["conn"] = None
-                    if self.cancelled:
-                        raise CancelledError() from None
-                    if attempt == 1:
-                        raise
-
-            if resp is None:
-                raise ConnectionError("no response")
+            # Fresh connection; never resend an ambiguous POST.
+            conn = self._new_conn(cfg)
+            state["conn"] = conn
+            with self.lock:
+                self.conns[task_id] = conn
+                if self.cancelled:
+                    raise CancelledError()
+            result["dispatch_attempts"] = 1
+            resp = send_once(conn, cfg["path"], body, headers)
+            result["response_headers_ms"] = round((time.perf_counter()-t0)*1000, 1)
+            result["status"] = resp.status
+            result["request_id"] = resp.getheader("x-request-id") or resp.getheader("x-proxy-request-id")
+            result["cf_ray"] = resp.getheader("cf-ray")
             if self.cancelled:
                 raise CancelledError()
-
-            result["status"] = resp.status
-            result["request_id"] = (
-                resp.getheader("x-request-id")
-                or resp.getheader("cf-ray")
-                or resp.getheader("x-proxy-request-id")
-            )
-
             if 200 <= resp.status < 300:
+                content_type = (resp.getheader("content-type") or "").split(";", 1)[0].strip().lower()
                 if cfg["stream"]:
-                    content, usage, ttft_at, served = self._read_stream(resp)
-                    if ttft_at is not None:
-                        result["ttft_ms"] = round((ttft_at - t0) * 1000, 1)
+                    if content_type != "text/event-stream":
+                        raise ResponseFailure("invalid_content_type", "Expected text/event-stream")
+                    read_sse(resp, result, lambda: self.cancelled, t0)
                 else:
-                    raw = resp.read()
-                    obj = json.loads(raw)
-                    content, usage, served = parse_completion(obj)
-                result["model_served"] = served or None
+                    read_json_completion(resp, result)
                 result["ok"] = True
-                apply_usage(result, usage, content)
-                result["preview"] = preview_text(content)
             else:
                 raw = resp.read(65536)
+                result["error_kind"], result["error_code"] = classify_http(resp.status, raw)
                 result["error"] = error_message(raw, resp.status)
-                state["conn"] = None
-        except TimeoutError:
-            result["error"] = f"timed out after {cfg['timeout']:g}s"
-        except CancelledError:
-            result["error"] = "cancelled"
-        except json.JSONDecodeError:
-            result["error"] = "invalid JSON in response"
-        except Exception as exc:  # noqa: BLE001 - surface every failure to the UI
-            if self.cancelled:
-                result["error"] = "cancelled"
-            else:
-                result["error"] = f"{exc.__class__.__name__}: {exc}"[:400]
+        except ResponseFailure as exc:
+            result.update(error_kind=exc.kind, error_code=exc.code, error=str(exc),
+                          sse_error_status=exc.status)
+        except (CancelledError, TimeoutError) as exc:
+            kind = "cancelled" if self.cancelled or isinstance(exc, CancelledError) else "client_idle_timeout"
+            result.update(error_kind=kind, error=kind)
+        except Exception as exc:
+            result.update(error_kind="cancelled" if self.cancelled else "transport_error",
+                          error=f"{exc.__class__.__name__}: {exc}"[:400])
         finally:
-            result["latency_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+            if not result["ok"] and result["dispatch_attempts"] and (
+                    result["status"] is None or result["error_kind"] in
+                    ("transport_error", "client_idle_timeout", "interrupted_stream", "cancelled")):
+                result["dispatch_uncertain"] = True
+            result["latency_ms"] = round((time.perf_counter()-t0)*1000, 1)
             result["finished_at"] = time.time()
-
-            completion = result.get("completion_tokens")
-            if completion and result["latency_ms"]:
-                generation_ms = result["latency_ms"] - (result["ttft_ms"] or 0)
-                if generation_ms > 0:
-                    result["tokens_per_s"] = round(
-                        completion / (generation_ms / 1000), 2
-                    )
-
-            keep = (
-                conn is not None
-                and not cfg["stream"]
-                and resp is not None
-                and not resp.will_close
-                and state.get("conn") is conn
-            )
-            if not keep and conn is not None:
+            n = result.get("completion_tokens")
+            result["end_to_end_tokens_per_s"] = (round(1000*n/result["latency_ms"], 2)
+                if result["ok"] and type(n) is int and result["latency_ms"]>0 else None)
+            for k in ("error", "error_code", "preview", "model_served", "request_id", "cf_ray", "finish_reason"):
+                if isinstance(result.get(k), str):
+                    result[k] = result[k].replace(cfg["api_key"], "[redacted]")[:400]
+            if resp is not None:
+                try:
+                    resp.close()
+                except OSError:
+                    pass
+            if conn is not None:
                 try:
                     conn.close()
                 except OSError:
                     pass
-                if state.get("conn") is conn:
-                    state["conn"] = None
-
+            state["conn"] = None
             with self.lock:
                 self.conns.pop(task_id, None)
                 self.inflight.pop(task_id, None)
@@ -1197,41 +1183,8 @@ class Runner:
                     self.ok += 1
                 else:
                     self.failed += 1
+            self.emit({"type": "request_finished", **result})
 
-            self.emit({"type": "request_finished", "run_id": run_id, **result})
-
-    def _read_stream(self, resp):
-        content = []
-        usage = None
-        ttft_at = None
-        served = None
-        while True:
-            if self.cancelled:
-                raise CancelledError()
-            line = resp.readline()
-            if not line:
-                break
-            line = line.strip()
-            if not line.startswith(b"data:"):
-                continue
-            chunk = line[5:].strip()
-            if chunk == b"[DONE]":
-                break
-            try:
-                event = json.loads(chunk)
-            except json.JSONDecodeError:
-                continue
-            served = event.get("model") or served
-            if event.get("usage"):
-                usage = event["usage"]
-            for choice in event.get("choices") or []:
-                delta = choice.get("delta") or {}
-                piece = delta.get("content")
-                if isinstance(piece, str) and piece:
-                    if ttft_at is None:
-                        ttft_at = time.perf_counter()
-                    content.append(piece)
-        return "".join(content), usage, ttft_at, served
 
 # <<<APPEND>>>
 
@@ -1277,6 +1230,11 @@ class Handler(BaseHTTPRequestHandler):
                 )
             elif path == "/api/state":
                 self._send_json(self.server.runner.snapshot())
+            elif path == "/api/export":
+                if not self._is_local_request():
+                    self._send_json({"error": "local requests only"}, 403)
+                else:
+                    self._send_json(self.server.runner.export_snapshot())
             elif path == "/api/events":
                 self._serve_events()
             else:
