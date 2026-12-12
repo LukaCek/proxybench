@@ -604,7 +604,7 @@ function setStatus(kind, text) {
   $('#run-btn').disabled = busy;
   $('#probe-btn').disabled = busy;
   $('#cancel-btn').disabled = kind !== 'running';
-  $('#test-editors input, #test-editors select, #test-editors button').forEach(el=>{el.disabled=busy;});
+  $$('#test-editors input, #test-editors select, #test-editors button').forEach(el=>{el.disabled=busy;});
   $('#add-test').disabled=busy || testEditors().length>=60;
 }
 
@@ -639,7 +639,7 @@ async function boot() {
   window.addEventListener('resize', () => scheduleRender(false));
 }
 
-function testEditors() { return $('[data-test-editor]'); }
+function testEditors() { return $$('[data-test-editor]'); }
 function firstEditor() { return testEditors()[0]; }
 function field(editor, name) { return editor.querySelector('[data-field="'+name+'"]'); }
 
@@ -667,7 +667,7 @@ function buildLevelChips(editor=firstEditor()) {
 }
 
 function updateMixPercents(editor=firstEditor()) {
-  const chips = $('.chip',field(editor,'levels'));
+  const chips = $$('.chip',field(editor,'levels'));
   const checked = chips.filter((chip) => chip.getAttribute('aria-pressed') === 'true');
   const mix = field(editor,'mix').value;
   const weightOf = (chip) => {
@@ -711,7 +711,7 @@ function currentMode(editor=firstEditor()) {
 }
 
 function setMode(mode,editor=firstEditor()) {
-  $('.mode-btn',field(editor,'modes')).forEach((button) => {
+  $$('.mode-btn',field(editor,'modes')).forEach((button) => {
     button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
   });
 }
