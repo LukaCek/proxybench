@@ -169,3 +169,25 @@ Environment overrides: `PROXY_API_KEY`, `PROXY_BASE_URL`,
 - The app refuses to start a second run while one is active; use **Cancel** to
   abort pending and in-flight requests. Cancel also wakes the realistic
   scheduler out of a quiet gap immediately.
+
+
+## Reproducible benchmarks (v2)
+Seed (default 42) fixes synthetic prompts, model assignments and planned arrivals
+for identical workload settings. Exported prompt and plan SHA-256 hashes enable
+comparison; actual dispatch timing and model generation remain nondeterministic.
+The smoke, regression and stress presets set explicit streaming, seed and timeout
+values. Use smoke before heavier workloads.
+
+A successful streaming text request requires nonempty visible content and a
+complete [DONE] event. Heartbeat comments do not count as TTFT. Explicit errors
+or interrupted streams fail even with HTTP 200; partial output is retained.
+No automatic POST retry occurs after transport failure. Fresh connections include
+TCP/TLS overhead. Actual provider usage and backend counters are separate from
+character-based estimates; backend generation rate requires matching timings.
+Missing measurements stay null. The 600s socket idle timeout is not a total
+request deadline. Existing saved settings may override it.
+
+JSON and CSV export all suite runs through the local /api/export route, including
+plan hashes, separate proxy and Cloudflare IDs, dispatch uncertainty and failure
+categories. Export excludes credentials. CSV escapes spreadsheet formulas.
+Run python -m unittest discover -s tests -v for regression tests.
