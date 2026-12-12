@@ -154,3 +154,5 @@ JSON and CSV export all suite runs through the local /api/export route, includin
 plan hashes, separate proxy and Cloudflare IDs, dispatch uncertainty and failure
 categories. Export excludes credentials. CSV escapes spreadsheet formulas.
 Run python -m unittest discover -s tests -v for regression tests.
+
+Compute error headers are recorded as error_code for immediate HTTP failures; X-Request-ID links client records to the proxy inference audit. SSE errors retain their structured code.

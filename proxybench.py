@@ -1140,6 +1140,11 @@ class Runner:
             else:
                 raw = resp.read(65536)
                 result["error_kind"], result["error_code"] = classify_http(resp.status, raw)
+                # Immediate compute failures carry a safe code even when
+                # the FastAPI error body contains only a detail string.
+                code=resp.getheader("x-compute-error")
+                if isinstance(code,str) and re.fullmatch(r"[a-z0-9_]{1,100}",code):
+                    result["error_code"]=code
                 result["error"] = error_message(raw, resp.status)
         except ResponseFailure as exc:
             result.update(error_kind=exc.kind, error_code=exc.code, error=str(exc),
