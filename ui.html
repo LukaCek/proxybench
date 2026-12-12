@@ -84,6 +84,16 @@ main {
 .controls { padding: 4px 16px 16px; position: sticky; top: 64px; max-height: calc(100vh - 80px); overflow: auto; scrollbar-width: thin; }
 .group { padding: 14px 0; border-bottom: 1px solid var(--line-soft); }
 .group:last-of-type { border-bottom: 0; }
+.test-editor + .test-editor { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+.test-editor-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:12px; }
+.test-editor-title { font-size:12px; font-weight:650; color:var(--text); }
+.add-test { width:100%; margin-top:8px; border-style:dashed !important; }
+.advanced-settings { color:var(--muted); font-size:11.5px; }
+.advanced-settings summary { cursor:pointer; }
+.advanced-settings .field { margin-top:8px; }
+.result-scope { display:flex; align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid var(--line-soft); }
+.result-scope select { width:auto; max-width:100%; }
+.result-scope .hint { margin:0; }
 .group h2 {
   font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .09em;
   color: var(--muted); margin-bottom: 10px;
@@ -331,81 +341,75 @@ td.preview.failed { color: #e79a9f; }
         <p class="hint" id="env-key-hint" hidden>Key loaded from <code>PROXY_API_KEY</code> in the server environment.</p>
       </section>
 
+      <div id="test-editors">
+        <section class="test-editor" data-test-editor>
+          <div class="test-editor-head" hidden><h2 class="test-editor-title">Test 1</h2><button type="button" class="btn ghost small" data-remove-test aria-label="Remove test 1">Remove</button></div>
       <section class="group">
         <div class="group-head">
           <h2>Models</h2>
           <div class="minilinks">
-            <button type="button" id="models-all">all</button>
-            <button type="button" id="models-none">none</button>
+            <button type="button" data-field="models-all">all</button>
+            <button type="button" data-field="models-none">none</button>
           </div>
         </div>
-        <div id="models" class="checklist"></div>
+        <div data-field="models" class="checklist"></div>
       </section>
 
       <section class="group">
         <h2>Load</h2>
-        <div class="modes" id="modes" role="group" aria-label="Dispatch mode">
+        <div class="modes" data-field="modes" role="group" aria-label="Dispatch mode">
           <button type="button" class="mode-btn" data-mode="burst" aria-pressed="true">Burst</button>
           <button type="button" class="mode-btn" data-mode="paced" aria-pressed="false">Paced</button>
           <button type="button" class="mode-btn" data-mode="realistic" aria-pressed="false">Realistic</button>
         </div>
         <div class="grid2">
-          <label class="field"><span>Requests</span><input id="total" type="number" min="1" max="500" step="1" value="50" /></label>
-          <label class="field" id="concurrency-field" hidden><span>Concurrency</span><input id="concurrency" type="number" min="1" max="500" step="1" value="5" /></label>
-          <label class="field" id="duration-field" hidden><span>Duration (s)</span><input id="duration" type="number" min="5" max="600" step="5" value="60" /></label>
-          <label class="field" id="shape-field" hidden><span>Traffic shape</span>
-            <select id="shape">
+          <label class="field"><span>Requests</span><input data-field="total" type="number" min="1" max="500" step="1" value="50" /></label>
+          <label class="field" data-field="concurrency-field" hidden><span>Concurrency</span><input data-field="concurrency" type="number" min="1" max="500" step="1" value="5" /></label>
+          <label class="field" data-field="duration-field" hidden><span>Duration (s)</span><input data-field="duration" type="number" min="5" max="600" step="5" value="60" /></label>
+          <label class="field" data-field="shape-field" hidden><span>Traffic shape</span>
+            <select data-field="shape">
               <option value="calm">calm</option>
               <option value="mixed" selected>mixed</option>
               <option value="spiky">spiky</option>
             </select>
           </label>
-          <label class="field"><span>Idle timeout (s)</span><input id="timeout" type="number" min="5" max="600" step="5" value="600" /></label>
-          <label class="field"><span>Seed</span><input id="seed" type="number" min="0" max="4294967295" step="1" value="42" /></label>
-          <label class="field"><span>Max tokens</span><input id="max-tokens" type="number" min="8" max="8192" step="8" placeholder="per level" /></label>
+          <label class="field"><span>Idle timeout (s)</span><input data-field="timeout" type="number" min="5" max="600" step="5" value="600" /></label>
+          <label class="field"><span>Max tokens</span><input data-field="max-tokens" type="number" min="8" max="8192" step="8" placeholder="per level" /></label>
         </div>
-        <p class="hint" id="load-hint">Burst: all 50 requests start at the same moment.</p>
-      </section>
-
-      <section class="group">
-        <div class="group-head">
-          <h2>Test suite</h2>
-          <div class="minilinks">
-            <button type="button" id="suite-example">smoke</button>
-            <button type="button" id="suite-regression">regression</button>
-            <button type="button" id="suite-stress">stress</button>
-            <button type="button" id="suite-clear">clear</button>
-          </div>
-        </div>
-        <textarea id="suite" rows="4" spellcheck="false" placeholder="burst total=20 name=warmup&#10;paced total=60 concurrency=4 name=saturation&#10;realistic total=80 duration=45 shape=spiky name=spike"></textarea>
-        <p class="hint" id="suite-hint">Optional. One test per line: mode plus overrides (total, concurrency, duration, shape, levels, mix, stream). Leave blank to run the single test above.</p>
+        <details class="advanced-settings"><summary>Advanced</summary><label class="field"><span>Seed</span><input data-field="seed" type="number" min="0" max="4294967295" step="1" value="42" /></label></details>
+        <p class="hint" data-field="load-hint">Burst: all 50 requests start at the same moment.</p>
       </section>
 
       <section class="group">
         <div class="group-head">
           <h2>Prompt mix</h2>
-          <select id="mix" aria-label="Prompt mix" style="width:auto;padding:3px 6px;font-size:11px">
+          <select data-field="mix" aria-label="Prompt mix" style="width:auto;padding:3px 6px;font-size:11px">
             <option value="realistic" selected>realistic</option>
             <option value="balanced">balanced</option>
             <option value="equal">equal</option>
           </select>
         </div>
-        <div id="levels" class="chips"></div>
+        <div data-field="levels" class="chips"></div>
         <div class="grid2">
           <label class="field">
             <span>Routing</span>
-            <select id="assignment">
+            <select data-field="assignment">
               <option value="round-robin">round robin</option>
               <option value="random">random</option>
             </select>
           </label>
           <label class="toggleline">
-            <input id="stream" type="checkbox" />
+            <input data-field="stream" type="checkbox" />
             <span>Stream (TTFT)</span>
           </label>
         </div>
         <p class="hint">Streaming also records time to first token, which exposes queueing delay.</p>
       </section>
+
+        </section>
+      </div>
+      <button type="button" id="add-test" class="btn ghost add-test">+ Add test</button>
+      <p class="hint" id="suite-hint" hidden></p>
 
       <div class="actions">
         <button id="run-btn" type="submit" class="btn primary">Run test</button>
@@ -463,6 +467,7 @@ td.preview.failed { color: #e79a9f; }
           <button id="reset-btn" type="button" class="btn ghost small" disabled>Reset</button>
         </div>
       </div>
+      <div class="result-scope" id="result-scope" hidden><label for="result-test">Results</label><select id="result-test"><option value="current">Current test</option><option value="all">All tests</option></select><span class="hint">Charts show the active / last test.</span></div>
       <div class="table-wrap" id="tab-requests"></div>
       <div class="table-wrap" id="tab-models" hidden></div>
       <div class="table-wrap" id="tab-levels" hidden></div>
@@ -502,6 +507,9 @@ const state = {
   arrivals: [],
   suite: null,
   activeTest: null,
+  resultScope: "current",
+  archivedResults: [],
+  archiveKey: null,
   tab: 'requests',
   sseOpen: false,
   chartPoints: [],
@@ -596,6 +604,8 @@ function setStatus(kind, text) {
   $('#run-btn').disabled = busy;
   $('#probe-btn').disabled = busy;
   $('#cancel-btn').disabled = kind !== 'running';
+  $('#test-editors input, #test-editors select, #test-editors button').forEach(el=>{el.disabled=busy;});
+  $('#add-test').disabled=busy || testEditors().length>=60;
 }
 
 async function boot() {
@@ -613,8 +623,7 @@ async function boot() {
   buildModelList();
   buildLevelChips();
   loadSettings();
-  updateMixPercents();
-  applyDispatchUI();
+  refreshEditors();
   updateEnvHint();
   updateEndpointLabel();
   setStatus('idle', 'idle');
@@ -630,8 +639,12 @@ async function boot() {
   window.addEventListener('resize', () => scheduleRender(false));
 }
 
-function buildModelList() {
-  const container = $('#models');
+function testEditors() { return $('[data-test-editor]'); }
+function firstEditor() { return testEditors()[0]; }
+function field(editor, name) { return editor.querySelector('[data-field="'+name+'"]'); }
+
+function buildModelList(editor=firstEditor()) {
+  const container = field(editor,'models');
   container.innerHTML = state.cfg.models.map((model) => `
     <label class="model-row" title="${esc(model)}">
       <input type="checkbox" value="${esc(model)}" checked />
@@ -641,8 +654,8 @@ function buildModelList() {
   `).join('');
 }
 
-function buildLevelChips() {
-  const container = $('#levels');
+function buildLevelChips(editor=firstEditor()) {
+  const container = field(editor,'levels');
   container.innerHTML = state.cfg.levels.map((level) => `
     <button type="button" class="chip" data-level="${esc(level.id)}"
       data-weight="${level.weight}" data-realistic-weight="${level.realistic_weight ?? level.weight}"
@@ -653,10 +666,10 @@ function buildLevelChips() {
   `).join('');
 }
 
-function updateMixPercents() {
-  const chips = $$('#levels .chip');
+function updateMixPercents(editor=firstEditor()) {
+  const chips = $('.chip',field(editor,'levels'));
   const checked = chips.filter((chip) => chip.getAttribute('aria-pressed') === 'true');
-  const mix = $('#mix').value;
+  const mix = field(editor,'mix').value;
   const weightOf = (chip) => {
     const raw = mix === 'realistic' ? chip.dataset.realisticWeight : chip.dataset.weight;
     return Number(raw) || 1;
@@ -692,13 +705,13 @@ function updateEndpointLabel() {
   }
 }
 
-function currentMode() {
-  const active = $('#modes .mode-btn[aria-pressed="true"]');
+function currentMode(editor=firstEditor()) {
+  const active = field(editor,'modes').querySelector('.mode-btn[aria-pressed="true"]');
   return active ? active.dataset.mode : 'burst';
 }
 
-function setMode(mode) {
-  $$('#modes .mode-btn').forEach((button) => {
+function setMode(mode,editor=firstEditor()) {
+  $('.mode-btn',field(editor,'modes')).forEach((button) => {
     button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
   });
 }
@@ -711,20 +724,19 @@ function renderModeLabels() {
   $('#k-queued-label').textContent = displayMode() === 'realistic' ? 'Waiting' : 'Queued';
 }
 
-function applyDispatchUI() {
-  const mode = currentMode();
-  $('#concurrency-field').hidden = mode !== 'paced';
-  $('#duration-field').hidden = mode !== 'realistic';
-  $('#shape-field').hidden = mode !== 'realistic';
-  const total = clampInt($('#total').value, 1, 500, 50);
-  const hint = $('#load-hint');
+function applyDispatchUI(editor=firstEditor()) {
+  const mode = currentMode(editor);
+  field(editor,'concurrency-field').hidden = mode !== 'paced';
+  field(editor,'duration-field').hidden = mode !== 'realistic';
+  field(editor,'shape-field').hidden = mode !== 'realistic';
+  const total = clampInt(field(editor,'total').value,1,500,50);
+  const hint = field(editor,'load-hint');
   if (mode === 'paced') {
-    const concurrency = clampInt($('#concurrency').value, 1, total, 5);
+    const concurrency = clampInt(field(editor,'concurrency').value,1,total,5);
     hint.textContent = `Paced: at most ${concurrency} requests in flight; the rest wait in the queue.`;
   } else if (mode === 'realistic') {
-    const duration = clampInt($('#duration').value, 5, 600, 60);
-    const shape = $('#shape').value;
-    hint.textContent = `Realistic: ${total} requests arrive over ~${duration}s in a ${shape} pattern, with quiet gaps and spikes.`;
+    const duration = clampInt(field(editor,'duration').value,5,600,60);
+    hint.textContent = `Realistic: ${total} requests arrive over ~${duration}s in a ${field(editor,'shape').value} pattern, with quiet gaps and spikes.`;
   } else {
     hint.textContent = `Burst: all ${total} requests start at the same moment.`;
   }
@@ -977,135 +989,102 @@ function defaultTestName(test, index) {
   return `burst ${total}`;
 }
 
-function describeSuiteTest(test) {
-  if (test.name) return test.name;
-  return defaultTestName({
-    ...test,
-    total: test.total ?? clampInt($('#total').value, 1, 500, 50),
-    duration: test.duration ?? clampInt($('#duration').value, 5, 600, 60),
-    concurrency: test.concurrency ?? clampInt($('#concurrency').value, 1, 500, 5),
-    shape: test.shape ?? $('#shape').value,
-    mode: test.mode || currentMode(),
-  });
+function readEditor(editor) {
+  const value = name => field(editor,name).value;
+  return {
+    models: $$('input:checked',field(editor,'models')).map(input=>input.value),
+    levels: $$('.chip[aria-pressed="true"]',field(editor,'levels')).map(chip=>chip.dataset.level),
+    mix:value('mix'), assignment:value('assignment'), mode:currentMode(editor),
+    duration:clampInt(value('duration'),5,600,60), shape:value('shape'),
+    total:clampInt(value('total'),1,500,50),
+    concurrency:clampInt(value('concurrency'),1,500,5),
+    timeout:clampInt(value('timeout'),5,600,600),
+    seed:value('seed') === '' ? 42 : Number(value('seed')),
+    max_tokens:value('max-tokens').trim()==='' ? null : clampInt(value('max-tokens'),8,8192,128),
+    stream:field(editor,'stream').checked,
+  };
 }
 
-function mergeSuiteTest(config, override, index) {
-  const merged = { ...config, ...override };
-  merged.mode = override.mode || config.mode;
-  if (merged.mode === 'paced') {
-    if (override.concurrency === undefined) {
-      merged.concurrency = clampInt($('#concurrency').value, 1, merged.total, 5);
-    }
-  } else {
-    merged.concurrency = 0;
+function writeEditor(editor,cfg) {
+  if (Array.isArray(cfg.models)) {
+    const chosen=new Set(cfg.models);
+    $$('input',field(editor,'models')).forEach(input=>{input.checked=chosen.has(input.value);});
   }
-  if (merged.mode === 'realistic') {
-    if (override.duration === undefined) {
-      merged.duration = clampInt($('#duration').value, 5, 600, 60);
-    }
-    if (override.shape === undefined) merged.shape = $('#shape').value;
-  } else {
-    merged.duration = 0;
+  if (Array.isArray(cfg.levels)) {
+    const chosen=new Set(cfg.levels);
+    $$('.chip',field(editor,'levels')).forEach(chip=>chip.setAttribute('aria-pressed',String(chosen.has(chip.dataset.level))));
   }
-  merged.name = override.name || defaultTestName(merged, index);
-  return merged;
+  for(const name of ['mix','assignment','duration','shape','total','concurrency','timeout','seed']) {
+    if (cfg[name] !== undefined && cfg[name] !== null) field(editor,name).value=cfg[name];
+  }
+  if (cfg.mode && SUITE_MODES.includes(cfg.mode)) setMode(cfg.mode,editor);
+  if (cfg.mode===undefined && cfg.burst===false) setMode('paced',editor);
+  if ('max_tokens' in cfg || 'maxTokens' in cfg) field(editor,'max-tokens').value=cfg.max_tokens ?? cfg.maxTokens ?? '';
+  if (typeof cfg.stream==='boolean') field(editor,'stream').checked=cfg.stream;
+  updateMixPercents(editor);
+}
+
+function addEditor(config=readEditor(testEditors().at(-1))) {
+  if(testEditors().length>=60) return;
+  const editor=firstEditor().cloneNode(true);
+  editor.querySelector('.advanced-settings').open=false;
+  $('#test-editors').appendChild(editor);
+  writeEditor(editor,config);
+  refreshEditors();
+  return editor;
+}
+
+function refreshEditors() {
+  const editors=testEditors();
+  editors.forEach((editor,index)=>{
+    const head=editor.querySelector('.test-editor-head');
+    head.hidden=editors.length===1;
+    editor.querySelector('.test-editor-title').textContent='Test '+(index+1);
+    editor.querySelector('[data-remove-test]').setAttribute('aria-label','Remove test '+(index+1));
+    updateMixPercents(editor);
+    applyDispatchUI(editor);
+  });
+  updateSuiteHint();
 }
 
 function updateSuiteHint() {
-  const hint = $('#suite-hint');
-  const runBtn = $('#run-btn');
-  const raw = $('#suite').value;
-  hint.classList.remove('bad');
-  runBtn.textContent = 'Run test';
-  if (!raw.trim()) {
-    hint.textContent = 'Optional. One test per line: mode plus overrides (total, concurrency, duration, shape, levels, mix, stream). Leave blank to run the single test above.';
-    return;
-  }
-  try {
-    const tests = parseSuiteText(raw);
-    if (!tests.length) {
-      hint.textContent = 'No tests found. Add one test per line, or clear the box to run the single test above.';
-      return;
-    }
-    runBtn.textContent = `Run ${tests.length} ${tests.length === 1 ? 'test' : 'tests'}`;
-    const names = tests.slice(0, 4).map(describeSuiteTest).join(' \u00b7 ');
-    const more = tests.length > 4 ? ` +${tests.length - 4} more` : '';
-    hint.textContent = `${tests.length} test${tests.length === 1 ? '' : 's'} ready \u00b7 ${names}${more}`;
-  } catch (error) {
-    hint.classList.add('bad');
-    hint.textContent = error.message;
-  }
+  const editors=testEditors();
+  const hint=$('#suite-hint');
+  hint.hidden=editors.length===1;
+  hint.textContent=editors.length+' tests · '+editors.reduce((sum,editor)=>sum+readEditor(editor).total,0)+' requests · run in order';
+  $('#run-btn').textContent=editors.length>1 ? 'Run '+editors.length+' tests' : 'Run test';
+  $('#add-test').disabled=editors.length>=60 || state.running || state.expecting;
 }
 
 function saveSettings() {
   try {
-    const remember = $('#remember-key').checked;
-    const data = {
-      baseUrl: $('#base-url').value.trim(),
-      key: remember ? $('#api-key').value : '',
-      remember,
-      models: $$('#models input:checked').map((input) => input.value),
-      levels: $$('#levels .chip[aria-pressed="true"]').map((chip) => chip.dataset.level),
-      mix: $('#mix').value,
-      assignment: $('#assignment').value,
-      mode: currentMode(),
-      duration: $('#duration').value,
-      shape: $('#shape').value,
-      total: $('#total').value,
-      concurrency: $('#concurrency').value,
-      timeout: $('#timeout').value,
-      seed: $('#seed').value,
-      maxTokens: $('#max-tokens').value,
-      stream: $('#stream').checked,
-      suite: $('#suite').value,
-    };
-    localStorage.setItem(STORE_KEY, JSON.stringify(data));
-  } catch {
-    /* private mode or storage disabled */
-  }
+    const remember=$('#remember-key').checked;
+    localStorage.setItem(STORE_KEY,JSON.stringify({
+      baseUrl:$('#base-url').value.trim(),key:remember?$('#api-key').value:'',remember,
+      testEditors:testEditors().map(readEditor),
+    }));
+  } catch { /* private mode or storage disabled */ }
 }
 
 function loadSettings() {
-  $('#base-url').value = state.cfg.base_url;
-  let saved = null;
-  try {
-    saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
-  } catch {
-    saved = null;
-  }
+  $('#base-url').value=state.cfg.base_url;
+  let saved=null;
+  try { saved=JSON.parse(localStorage.getItem(STORE_KEY)||'null'); } catch { return; }
   if (!saved) return;
-
-  if (saved.baseUrl) $('#base-url').value = saved.baseUrl;
-  if (saved.remember) {
-    $('#remember-key').checked = true;
-    $('#api-key').value = saved.key || '';
+  if (saved.baseUrl) $('#base-url').value=saved.baseUrl;
+  if (saved.remember) { $('#remember-key').checked=true; $('#api-key').value=saved.key||''; }
+  let tests=Array.isArray(saved.testEditors)&&saved.testEditors.length ? saved.testEditors : null;
+  if (!tests) {
+    // Migrate old single-form / text-suite preferences into independent visual editors.
+    writeEditor(firstEditor(),saved);
+    const base=readEditor(firstEditor());
+    try {
+      const legacy=typeof saved.suite==='string' ? parseSuiteText(saved.suite) : [];
+      tests=legacy.length ? legacy.map(test=>({...base,...test})) : [base];
+    } catch { tests=[base]; }
   }
-  if (Array.isArray(saved.models)) {
-    const wanted = new Set(saved.models);
-    $$('#models input').forEach((input) => { input.checked = wanted.has(input.value); });
-  }
-  if (Array.isArray(saved.levels)) {
-    const wanted = new Set(saved.levels);
-    $$('#levels .chip').forEach((chip) => {
-      chip.setAttribute('aria-pressed', String(wanted.has(chip.dataset.level)));
-    });
-  }
-  if (saved.mix) $('#mix').value = saved.mix;
-  if (saved.assignment) $('#assignment').value = saved.assignment;
-  if (['burst', 'paced', 'realistic'].includes(saved.mode)) {
-    setMode(saved.mode);
-  } else if (saved.burst === false) {
-    setMode('paced');  // migrate the old Burst checkbox setting
-  }
-  if (saved.duration) $('#duration').value = saved.duration;
-  if (saved.shape) $('#shape').value = saved.shape;
-  if (saved.total) $('#total').value = saved.total;
-  if (saved.concurrency) $('#concurrency').value = saved.concurrency;
-  if (saved.timeout) $('#timeout').value = saved.timeout;
-  if (saved.seed !== undefined) $('#seed').value = saved.seed;
-  if (saved.maxTokens) $('#max-tokens').value = saved.maxTokens;
-  if (saved.stream) $('#stream').checked = true;
-  if (typeof saved.suite === 'string') $('#suite').value = saved.suite;
+  writeEditor(firstEditor(),tests[0]);
+  for(const test of tests.slice(1,60)) addEditor(test);
 }
 
 function bindEvents() {
@@ -1119,55 +1098,39 @@ function bindEvents() {
     const input = $('#api-key');
     input.type = input.type === 'password' ? 'text' : 'password';
   });
-  $('#models-all').addEventListener('click', () => {
-    $$('#models input').forEach((input) => { input.checked = true; });
-    saveSettings();
+  $('#test-editors').addEventListener('click',event=>{
+    const editor=event.target.closest('[data-test-editor]');
+    if (!editor || state.running || state.expecting) return;
+    if(event.target.closest('[data-remove-test]')) {
+      if(testEditors().length>1) { editor.remove(); refreshEditors(); saveSettings(); }
+      return;
+    }
+    const modelButton=event.target.closest('[data-field="models-all"],[data-field="models-none"]');
+    if(modelButton) {
+      $$('input',field(editor,'models')).forEach(input=>{input.checked=modelButton.dataset.field==='models-all';});
+    }
+    const chip=event.target.closest('.chip');
+    if(chip) chip.setAttribute('aria-pressed',String(chip.getAttribute('aria-pressed')!=='true'));
+    const mode=event.target.closest('.mode-btn');
+    if(mode) setMode(mode.dataset.mode,editor);
+    updateMixPercents(editor); applyDispatchUI(editor); saveSettings();
   });
-  $('#models-none').addEventListener('click', () => {
-    $$('#models input').forEach((input) => { input.checked = false; });
-    saveSettings();
-  });
-  $('#levels').addEventListener('click', (event) => {
-    const chip = event.target.closest('.chip');
-    if (!chip) return;
-    chip.setAttribute('aria-pressed', String(chip.getAttribute('aria-pressed') !== 'true'));
-    updateMixPercents();
-    saveSettings();
-  });
-  $('#mix').addEventListener('change', () => {
-    updateMixPercents();
-    saveSettings();
-  });
-  $('#modes').addEventListener('click', (event) => {
-    const button = event.target.closest('.mode-btn');
-    if (!button) return;
-    setMode(button.dataset.mode);
-    applyDispatchUI();
-    saveSettings();
-  });
-  $('#duration').addEventListener('input', applyDispatchUI);
-  $('#shape').addEventListener('change', () => {
-    applyDispatchUI();
-    saveSettings();
-  });
-  $('#total').addEventListener('input', applyDispatchUI);
-  $('#concurrency').addEventListener('input', applyDispatchUI);
-  $('#suite').addEventListener('input', () => {
-    updateSuiteHint();
-    saveSettings();
-  });
-  const presets = {"smoke":["paced total=10 concurrency=1 levels=trivial mix=equal assignment=round-robin stream=true timeout=600 seed=42 name=smoke","paced total=10 concurrency=2 levels=context,long mix=equal assignment=round-robin stream=true timeout=600 seed=42 name=transport"],"regression":["paced total=20 concurrency=1 levels=trivial mix=equal assignment=round-robin stream=true timeout=600 seed=42 name=baseline","paced total=30 concurrency=2 levels=context,long mix=equal assignment=round-robin stream=true timeout=600 seed=42 name=transport","paced total=100 concurrency=4 levels=trivial,short,medium,long,code,context mix=equal assignment=round-robin stream=true timeout=600 seed=42 name=moderate","realistic total=60 duration=300 shape=mixed levels=trivial,short,medium,long,code,context mix=realistic assignment=round-robin stream=true timeout=600 seed=42 name=realistic"],"stress":["paced total=500 concurrency=10 levels=trivial,short,medium,long,code,context mix=equal assignment=round-robin stream=true timeout=600 seed=42 name=endurance","realistic total=160 duration=10 shape=spiky levels=trivial,short,medium,long,code,context mix=equal assignment=round-robin stream=true timeout=600 seed=42 name=stress"]};
-  for (const [id, key] of [['suite-example','smoke'],['suite-regression','regression'],['suite-stress','stress']]) {
-    $('#'+id).addEventListener('click', () => {
-      $('#suite').value = presets[key].join('\n');
-      updateSuiteHint(); saveSettings();
+  for (const type of ['input','change']) {
+    $('#test-editors').addEventListener(type,event=>{
+      const editor=event.target.closest('[data-test-editor]');
+      if(editor) { updateMixPercents(editor); applyDispatchUI(editor); saveSettings(); }
     });
   }
-  $('#seed').addEventListener('input', saveSettings);
-  $('#suite-clear').addEventListener('click', () => {
-    $('#suite').value = '';
-    updateSuiteHint();
+  $('#add-test').addEventListener('click',()=>{
+    if(state.running || state.expecting || !state.cfg) return;
+    const editor=addEditor();
     saveSettings();
+    if(editor) editor.scrollIntoView({block:'nearest'});
+  });
+  $('#result-test').addEventListener('change',()=>{
+    state.resultScope=$('#result-test').value;
+    if(state.resultScope!=='current') refreshArchivedResults();
+    renderTables();
   });
   $('#base-url').addEventListener('input', () => {
     updateEndpointLabel();
@@ -1262,10 +1225,14 @@ function mergeState(snapshot) {
     state.plan = [];
     state.arrivals = [];
   }
-  if (snapshot.suite && snapshot.suite.id) {
-    state.suite = snapshot.suite;
-  }
-  state.activeTest = snapshot.test || state.activeTest;
+  const oldSuite=state.suite?.id;
+  state.suite=snapshot.suite?.id ? snapshot.suite : null;
+  if(oldSuite!==state.suite?.id) { state.archivedResults=[]; state.archiveKey=null; state.resultScope='current'; }
+  state.activeTest=snapshot.test||null;
+  if(state.suite && !state.suite.running) {
+    state.resultScope=state.resultScope==='current'?'all':state.resultScope;
+    refreshArchivedResults();
+  } else if(state.suite && state.resultScope!=='current') refreshArchivedResults();
   state.mode = snapshot.mode || (snapshot.concurrency === 0 ? 'burst' : 'paced');
   state.duration = snapshot.duration || 0;
   state.shape = snapshot.shape || 'mixed';
@@ -1318,6 +1285,7 @@ function mergeState(snapshot) {
 function handleEvent(event) {
   switch (event.type) {
     case 'suite_started': {
+      state.archivedResults=[]; state.archiveKey=null; state.resultScope='current';
       state.suite = {
         id: event.suite_id,
         running: true,
@@ -1350,6 +1318,7 @@ function handleEvent(event) {
       runs.push(event);
       runs.sort((a, b) => a.index - b.index);
       state.suite.runs = runs;
+      if(state.resultScope!=='current') refreshArchivedResults();
       scheduleRender(true);
       break;
     }
@@ -1365,6 +1334,8 @@ function handleEvent(event) {
         };
       }
       state.running = false;
+      state.resultScope='all';
+      refreshArchivedResults();
       state.cancelled = Boolean(event.cancelled);
       const failed = (event.runs || []).reduce((sum, run) => sum + (run.failed || 0), 0);
       setStatus(event.cancelled ? 'cancelled' : 'done',
@@ -1374,6 +1345,7 @@ function handleEvent(event) {
       break;
     }
     case 'run_started': {
+      if(!event.test) { state.suite=null; state.resultScope='current'; state.archiveKey=null; state.archivedResults=[]; }
       state.runId = event.run_id;
       state.expecting = false;
       state.running = true;
@@ -1430,7 +1402,7 @@ function handleEvent(event) {
     }
     case 'run_finished': {
       if (event.run_id !== state.runId) return;
-      state.running = false;
+      state.running = Boolean(state.suite?.running);
       state.finishedAt = event.finished_at || Date.now() / 1000;
       for (const item of state.inflight.values()) {
         if (state.seen.has(item.id)) continue;
@@ -1474,8 +1446,8 @@ function resetDisplay() {
   state.running = false;
   state.cancelled = false;
   state.mode = currentMode();
-  state.duration = clampInt($('#duration').value, 5, 600, 60);
-  state.shape = $('#shape').value;
+  state.duration = readEditor(firstEditor()).duration;
+  state.shape = readEditor(firstEditor()).shape;
   state.total = 0;
   state.concurrency = 0;
   state.workers = 0;
@@ -1489,6 +1461,7 @@ function resetDisplay() {
   state.arrivals = [];
   state.suite = null;
   state.activeTest = null;
+  state.resultScope='current'; state.archivedResults=[]; state.archiveKey=null;
   state.chartPoints = [];
   state.latencyGeom = null;
   stopTick();
@@ -1496,57 +1469,24 @@ function resetDisplay() {
   setStatus('idle', 'idle');
 }
 
-function collectConfig(probe) {
-  const models = $$('#models input:checked').map((input) => input.value);
-  const levels = $$('#levels .chip[aria-pressed="true"]').map((chip) => chip.dataset.level);
-  if (!models.length) {
-    showError('Select at least one model.');
-    return null;
-  }
-  if (!levels.length) {
-    showError('Select at least one prompt level.');
-    return null;
-  }
-  const key = $('#api-key').value.trim();
-  if (!key && !state.cfg.has_env_key) {
-    showError('Add an API key, or set PROXY_API_KEY before starting the server.');
-    return null;
-  }
-  const baseUrl = $('#base-url').value.trim() || state.cfg.base_url;
-  try {
-    new URL(baseUrl);
-  } catch {
-    showError('Base URL is not a valid URL.');
-    return null;
-  }
-
-  const mode = currentMode();
-  const total = clampInt($('#total').value, 1, state.cfg.max_requests || 500, 50);
-  const concurrency = mode === 'paced' ? clampInt($('#concurrency').value, 1, total, 5) : 0;
-  const duration = clampInt($('#duration').value, 5, 600, 60);
-  const shape = $('#shape').value;
-  const timeout = clampInt($('#timeout').value, 5, 600, 600);
-  const seed = Number($('#seed').value);
-  if (!Number.isInteger(seed) || seed<0 || seed>4294967295) { showError('Invalid seed'); return null; }
-  const maxTokensRaw = $('#max-tokens').value.trim();
-
-  return {
-    base_url: baseUrl,
-    api_key: key,
-    models: probe ? [models[0]] : models,
-    levels: probe ? ['trivial'] : levels,
-    mix: $('#mix').value,
-    assignment: $('#assignment').value,
-    mode: probe ? 'paced' : mode,
-    duration: !probe && mode === 'realistic' ? duration : 0,
-    shape: mode === 'realistic' ? shape : 'mixed',
-    total: probe ? 1 : total,
-    concurrency: probe ? 1 : concurrency,
-    timeout,
-    seed,
-    max_tokens: probe ? 32 : maxTokensRaw === '' ? null : clampInt(maxTokensRaw, 8, 8192, 128),
-    stream: $('#stream').checked,
-  };
+function collectConfig(probe,editor=firstEditor()) {
+  const config=readEditor(editor);
+  const number=testEditors().indexOf(editor)+1;
+  const invalid=message=>{ showError('Test '+number+': '+message); return null; };
+  if(!config.models.length) return invalid('Select at least one model.');
+  if(!config.levels.length) return invalid('Select at least one prompt level.');
+  if(!Number.isInteger(config.seed)||config.seed<0||config.seed>4294967295) return invalid('Invalid seed.');
+  const key=$('#api-key').value.trim();
+  if(!key&&!state.cfg.has_env_key) { showError('Add an API key, or set PROXY_API_KEY before starting the server.'); return null; }
+  const baseUrl=$('#base-url').value.trim()||state.cfg.base_url;
+  try { const url=new URL(baseUrl); if(!['http:','https:'].includes(url.protocol)) throw Error('scheme'); }
+  catch { showError('Base URL is not a valid HTTP(S) URL.'); return null; }
+  const normalized={...config,base_url:baseUrl,api_key:key,
+    concurrency:config.mode==='paced'?Math.min(config.total,config.concurrency):0,
+    duration:config.mode==='realistic'?config.duration:0,
+    shape:config.mode==='realistic'?config.shape:'mixed'};
+  if(probe) return {...normalized,models:[config.models[0]],levels:['trivial'],mode:'paced',total:1,concurrency:1,duration:0,shape:'mixed',max_tokens:32};
+  return normalized;
 }
 
 async function startRun(probe) {
@@ -1555,19 +1495,17 @@ async function startRun(probe) {
   const config = collectConfig(probe);
   if (!config) return;
 
-  let tests = [];
-  if (!probe) {
-    try {
-      const overrides = parseSuiteText($('#suite').value);
-      tests = overrides.map((override, index) => mergeSuiteTest(config, override, index));
-    } catch (error) {
-      showError(error.message || String(error));
-      updateSuiteHint();
-      return;
+  const tests=[];
+  if(!probe && testEditors().length>1) {
+    for(const editor of testEditors()) {
+      const test=collectConfig(false,editor);
+      if(!test) return;
+      const {api_key,base_url,...settings}=test;
+      tests.push({...settings,name:'Test '+(tests.length+1)+' · '+defaultTestName(settings)});
     }
   }
-  const isSuite = tests.length > 0;
-  const payload = isSuite ? { ...config, tests } : config;
+  const isSuite=tests.length>0;
+  const payload=isSuite?{...config,tests}:config;
 
   resetDisplay();
   state.expecting = true;
@@ -1625,14 +1563,17 @@ async function startRun(probe) {
 
   state.expecting = false;
   if (body.suite_id) {
-    state.suite = { ...state.suite, id: body.suite_id };
-    state.running = true;
-    state.startedAt = Date.now() / 1000;
-    setStatus('running', `suite 0/${body.tests}`);
-    startTick();
+    if(state.suite?.id!==body.suite_id) {
+      state.suite = { ...state.suite, id: body.suite_id };
+      state.running = true;
+      state.startedAt = Date.now() / 1000;
+      setStatus('running', `suite 0/${body.tests}`);
+      startTick();
+    }
+    syncState();
   } else {
     state.runId = body.run_id;
-    if (!state.running) {
+    if (!state.running && !state.finishedAt) {
       state.running = true;
       state.startedAt = Date.now() / 1000;
       state.total = body.total || state.total;
@@ -1768,7 +1709,8 @@ function renderProgress() {
   let ratio;
   if (state.suite && state.suite.id) {
     const finished = (state.suite.runs || []).length;
-    const current = state.total ? Math.min(1, state.results.length / state.total) : 0;
+    const currentAlreadyCounted=(state.suite.runs||[]).some(run=>run.index===state.activeTest?.index);
+    const current = !currentAlreadyCounted && state.total ? Math.min(1, state.results.length / state.total) : 0;
     ratio = state.suite.total ? Math.min(1, (finished + current) / state.suite.total) : 0;
   } else {
     ratio = state.total ? Math.min(1, state.results.length / state.total) : 0;
@@ -1839,7 +1781,44 @@ function renderExports() {
   $('#reset-btn').disabled = !hasResults || state.running;
 }
 
+let archivePending=null;
+async function refreshArchivedResults() {
+  const suite=state.suite;
+  if(!suite?.id) return;
+  const key=suite.id+':'+(suite.runs||[]).length+':'+Boolean(suite.running);
+  if(state.archiveKey===key || archivePending===key) return;
+  archivePending=key;
+  try {
+    const payload=await fetchExport();
+    if(state.suite?.id!==suite.id || payload.suite?.id!==suite.id) return;
+    const currentKey=state.suite.id+':'+(state.suite.runs||[]).length+':'+Boolean(state.suite.running);
+    if(currentKey!==key) return;
+    state.archivedResults=payload.results||[];
+    state.archiveKey=key;
+    renderTables();
+  } catch { /* live results remain visible; retry on next scope change */ }
+  finally { if(archivePending===key) archivePending=null; }
+}
+
+function scopedResults() {
+  if(!state.suite?.id||state.resultScope==='current') return state.results;
+  const combined=new Map(state.archivedResults.map(result=>[result.id,result]));
+  for(const result of state.results) combined.set(result.id,result);
+  const all=[...combined.values()];
+  return state.resultScope==='all'?all:all.filter(result=>String(result.test_index)===state.resultScope);
+}
+
+function renderResultScope() {
+  const scope=$('#result-scope'), select=$('#result-test');
+  scope.hidden=!state.suite?.id || state.tab==='suite';
+  if(scope.hidden) return;
+  const options=[['current','Current / last test'],['all','All tests'],...(state.suite.tests||[]).map((test,index)=>[String(test.index??index),test.name||'Test '+(index+1)])];
+  select.replaceChildren(...options.map(([value,label])=>{const el=document.createElement('option');el.value=value;el.textContent=label;return el;}));
+  select.value=state.resultScope;
+}
+
 function renderTables() {
+  renderResultScope();
   if (state.tab === 'requests') {
     $('#tab-requests').innerHTML = requestsTable();
   } else if (state.tab === 'models') {
@@ -1915,10 +1894,13 @@ function tokenText(result) {
 function requestsTable() {
   const rows = [];
   const startedSeqs = new Set();
+  const showLive=state.resultScope==='current'||state.resultScope==='all'||String(state.activeTest?.index)===state.resultScope;
+  const showTest=Boolean(state.suite?.id);
+  const seqLabel=(item)=>showTest && item.test_index!=null ? (item.test_index+1)+'.'+item.seq : item.seq;
   for (const result of state.results) startedSeqs.add(result.seq);
   for (const item of state.inflight.values()) startedSeqs.add(item.seq);
 
-  if (state.mode === 'realistic' && state.running && state.plan.length) {
+  if (showLive && state.mode === 'realistic' && state.running && !state.finishedAt && state.plan.length) {
     const now = Date.now() / 1000;
     const elapsed = state.startedAt ? Math.max(0, now - state.startedAt) : 0;
     const waiting = state.plan
@@ -1929,7 +1911,7 @@ function requestsTable() {
       const label = wait > 0.05 ? `arrives in ${wait.toFixed(1)}s` : 'arriving\u2026';
       rows.push(`
         <tr>
-          <td class="num">${item.seq}</td>
+          <td class="num">${seqLabel({...item,test_index:state.activeTest?.index})}</td>
           <td class="model-cell"><span class="model-dot" style="--c:${colorFor(item.model)};display:inline-block;margin-right:6px"></span>${esc(shortModel(item.model))}</td>
           <td><span class="level-tag">${esc(levelLabel(item.level))}</span></td>
           <td><span class="status-wait">scheduled</span></td>
@@ -1942,11 +1924,11 @@ function requestsTable() {
     }
   }
 
-  const inflight = [...state.inflight.values()].sort((a, b) => a.seq - b.seq);
+  const inflight = showLive ? [...state.inflight.values()].sort((a,b)=>a.seq-b.seq) : [];
   for (const item of inflight.slice(0, 100)) {
     rows.push(`
       <tr>
-        <td class="num">${item.seq}</td>
+        <td class="num">${seqLabel(item)}</td>
         <td class="model-cell"><span class="model-dot" style="--c:${colorFor(item.model)};display:inline-block;margin-right:6px"></span>${esc(shortModel(item.model))}</td>
         <td><span class="level-tag">${esc(levelLabel(item.level))}</span></td>
         <td><span class="status-run">running</span></td>
@@ -1958,7 +1940,7 @@ function requestsTable() {
       </tr>`);
   }
 
-  const finished = [...state.results].reverse();
+  const finished = [...scopedResults()].sort((a,b)=>(b.finished_at||0)-(a.finished_at||0));
   for (const result of finished.slice(0, 400)) {
     const ok = result.ok;
     const status = ok
@@ -1970,7 +1952,7 @@ function requestsTable() {
     const tokenTitle = `prompt ${fmtNum(result.prompt_tokens)}, actual completion ${fmtNum(result.completion_tokens)}, estimate ${fmtNum(result.completion_tokens_estimated)}, source ${result.usage_source || "unavailable"}, heartbeats ${result.heartbeat_count ?? 0}, DONE ${result.stream_done ?? "n/a"}, headers ${fmtMs(result.response_headers_ms)}, request ID ${result.request_id || "—"}`;
     rows.push(`
       <tr>
-        <td class="num">${result.seq}</td>
+        <td class="num" title="${esc(result.test_name||'')}">${seqLabel(result)}</td>
         <td class="model-cell" title="${esc(result.model)}"><span class="model-dot" style="--c:${colorFor(result.model)};display:inline-block;margin-right:6px"></span>${esc(shortModel(result.model))}</td>
         <td><span class="level-tag">${esc(levelLabel(result.level))}</span></td>
         <td>${status}</td>
@@ -1991,7 +1973,7 @@ function requestsTable() {
   return `
     <table>
       <thead><tr>
-        <th class="num">#</th><th>Model</th><th>Level</th><th>Status</th>
+        <th class="num">${showTest?'Test.req':'#'}</th><th>Model</th><th>Level</th><th>Status</th>
         <th class="num">Latency</th><th class="num">TTFT</th><th class="num">Tokens</th>
         <th class="num">Tok/s</th><th>Response</th>
       </tr></thead>
@@ -2019,7 +2001,7 @@ function groupRows(results) {
 
 function groupsTable(kind) {
   const groups = new Map();
-  for (const result of state.results) {
+  for (const result of scopedResults()) {
     const key = kind === 'model' ? result.model : result.level;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(result);
