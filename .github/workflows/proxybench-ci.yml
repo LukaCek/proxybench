@@ -1,0 +1,28 @@
+name: ProxyBench CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.10', '3.12', '3.14']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m py_compile proxybench.py proxybench_reliability.py
+      - run: python -m unittest discover -s tests -v
+      - name: Validate embedded JavaScript
+        run: |
+          python - <<'PY'
+          import re, pathlib, subprocess, tempfile
+          for script in re.findall(r'<script(?:\s[^>]*)?>(.*?)</script>', pathlib.Path('ui.html').read_text(), re.S):
+              with tempfile.NamedTemporaryFile(mode='w', suffix='.js') as f:
+                  f.write(script); f.flush()
+                  subprocess.run(['node', '--check', f.name], check=True)
+          PY

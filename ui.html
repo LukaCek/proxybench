@@ -360,7 +360,8 @@ td.preview.failed { color: #e79a9f; }
               <option value="spiky">spiky</option>
             </select>
           </label>
-          <label class="field"><span>Timeout (s)</span><input id="timeout" type="number" min="5" max="600" step="5" value="180" /></label>
+          <label class="field"><span>Idle timeout (s)</span><input id="timeout" type="number" min="5" max="600" step="5" value="600" /></label>
+          <label class="field"><span>Seed</span><input id="seed" type="number" min="0" max="4294967295" step="1" value="42" /></label>
           <label class="field"><span>Max tokens</span><input id="max-tokens" type="number" min="8" max="8192" step="8" placeholder="per level" /></label>
         </div>
         <p class="hint" id="load-hint">Burst: all 50 requests start at the same moment.</p>
@@ -370,7 +371,9 @@ td.preview.failed { color: #e79a9f; }
         <div class="group-head">
           <h2>Test suite</h2>
           <div class="minilinks">
-            <button type="button" id="suite-example">example</button>
+            <button type="button" id="suite-example">smoke</button>
+            <button type="button" id="suite-regression">regression</button>
+            <button type="button" id="suite-stress">stress</button>
             <button type="button" id="suite-clear">clear</button>
           </div>
         </div>
@@ -423,7 +426,7 @@ td.preview.failed { color: #e79a9f; }
       <div class="kpi"><div class="k-label" id="k-queued-label">Queued</div><div class="k-value" id="k-queued">0</div></div>
       <div class="kpi"><div class="k-label">Failed</div><div class="k-value" id="k-failed">0</div></div>
       <div class="kpi"><div class="k-label">Elapsed</div><div class="k-value" id="k-elapsed">0.0s</div></div>
-      <div class="kpi"><div class="k-label">Throughput</div><div class="k-value" id="k-rps">0.0<span class="k-sub">req/s</span></div></div>
+      <div class="kpi"><div class="k-label">Successful req/s</div><div class="k-value" id="k-rps">0.0<span class="k-sub">req/s</span></div></div>
       <div class="kpi"><div class="k-label">p50 latency</div><div class="k-value" id="k-p50">&mdash;</div></div>
       <div class="kpi"><div class="k-label">p95 latency</div><div class="k-value" id="k-p95">&mdash;</div></div>
     </div>
@@ -743,7 +746,7 @@ const SUITE_KEYS = {
   mix: 'mix',
   assignment: 'assignment', routing: 'assignment',
   stream: 'stream',
-  timeout: 'timeout',
+  timeout: 'timeout', seed: 'seed',
   'max-tokens': 'max_tokens', maxtokens: 'max_tokens',
 };
 
@@ -849,6 +852,12 @@ function applySuiteValue(test, rawKey, rawValue) {
     case 'timeout':
       test[key] = suiteNumber(key, value, true);
       break;
+    case 'seed': {
+      const seed=Number(value);
+      if (!Number.isInteger(seed) || seed<0 || seed>4294967295) throw Error('Invalid seed');
+      test.seed=seed;
+      break;
+    }
     case 'duration':
       test[key] = suiteNumber(key, value, false);
       break;
@@ -916,7 +925,7 @@ function normalizeJsonTest(item, index) {
   SUITE_MODES.forEach((mode) => {
     if (String(item.mode || '').toLowerCase() === mode) test.mode = mode;
   });
-  for (const key of ['total', 'concurrency', 'duration', 'timeout', 'max_tokens', 'stream']) {
+  for (const key of ['total', 'concurrency', 'duration', 'timeout', 'max_tokens', 'stream', 'seed']) {
     if (item[key] !== undefined && item[key] !== null) test[key] = item[key];
   }
   if (item.requests !== undefined && test.total === undefined) test.total = item.requests;
@@ -1045,6 +1054,7 @@ function saveSettings() {
       total: $('#total').value,
       concurrency: $('#concurrency').value,
       timeout: $('#timeout').value,
+      seed: $('#seed').value,
       maxTokens: $('#max-tokens').value,
       stream: $('#stream').checked,
       suite: $('#suite').value,
@@ -1092,6 +1102,7 @@ function loadSettings() {
   if (saved.total) $('#total').value = saved.total;
   if (saved.concurrency) $('#concurrency').value = saved.concurrency;
   if (saved.timeout) $('#timeout').value = saved.timeout;
+  if (saved.seed !== undefined) $('#seed').value = saved.seed;
   if (saved.maxTokens) $('#max-tokens').value = saved.maxTokens;
   if (saved.stream) $('#stream').checked = true;
   if (typeof saved.suite === 'string') $('#suite').value = saved.suite;
@@ -1145,15 +1156,14 @@ function bindEvents() {
     updateSuiteHint();
     saveSettings();
   });
-  $('#suite-example').addEventListener('click', () => {
-    $('#suite').value = [
-      'burst total=20 name=warmup',
-      'paced total=60 concurrency=4 name=saturation',
-      'realistic total=80 duration=45 shape=spiky name=spike',
-    ].join('\n');
-    updateSuiteHint();
-    saveSettings();
-  });
+  const presets = {"smoke":["paced total=10 concurrency=1 levels=trivial mix=equal assignment=round-robin stream=true timeout=600 seed=42 name=smoke","paced total=10 concurrency=2 levels=context,long mix=equal assignment=round-robin stream=true timeout=600 seed=42 name=transport"],"regression":["paced total=20 concurrency=1 levels=trivial mix=equal assignment=round-robin stream=true timeout=600 seed=42 name=baseline","paced total=30 concurrency=2 levels=context,long mix=equal assignment=round-robin stream=true timeout=600 seed=42 name=transport","paced total=100 concurrency=4 levels=trivial,short,medium,long,code,context mix=equal assignment=round-robin stream=true timeout=600 seed=42 name=moderate","realistic total=60 duration=300 shape=mixed levels=trivial,short,medium,long,code,context mix=realistic assignment=round-robin stream=true timeout=600 seed=42 name=realistic"],"stress":["paced total=500 concurrency=10 levels=trivial,short,medium,long,code,context mix=equal assignment=round-robin stream=true timeout=600 seed=42 name=endurance","realistic total=160 duration=10 shape=spiky levels=trivial,short,medium,long,code,context mix=equal assignment=round-robin stream=true timeout=600 seed=42 name=stress"]};
+  for (const [id, key] of [['suite-example','smoke'],['suite-regression','regression'],['suite-stress','stress']]) {
+    $('#'+id).addEventListener('click', () => {
+      $('#suite').value = presets[key].join('\n');
+      updateSuiteHint(); saveSettings();
+    });
+  }
+  $('#seed').addEventListener('input', saveSettings);
   $('#suite-clear').addEventListener('click', () => {
     $('#suite').value = '';
     updateSuiteHint();
@@ -1431,8 +1441,9 @@ function handleEvent(event) {
           status: null,
           latency_ms: null,
           ttft_ms: null,
-          completion_tokens: 0,
-          tokens_estimated: true,
+          completion_tokens: null,
+          tokens_estimated: false,
+          error_kind: "cancelled",
           tokens_per_s: null,
           error: 'cancelled',
           preview: '',
@@ -1514,7 +1525,9 @@ function collectConfig(probe) {
   const concurrency = mode === 'paced' ? clampInt($('#concurrency').value, 1, total, 5) : 0;
   const duration = clampInt($('#duration').value, 5, 600, 60);
   const shape = $('#shape').value;
-  const timeout = clampInt($('#timeout').value, 5, 600, 180);
+  const timeout = clampInt($('#timeout').value, 5, 600, 600);
+  const seed = Number($('#seed').value);
+  if (!Number.isInteger(seed) || seed<0 || seed>4294967295) { showError('Invalid seed'); return null; }
   const maxTokensRaw = $('#max-tokens').value.trim();
 
   return {
@@ -1530,6 +1543,7 @@ function collectConfig(probe) {
     total: probe ? 1 : total,
     concurrency: probe ? 1 : concurrency,
     timeout,
+    seed,
     max_tokens: probe ? 32 : maxTokensRaw === '' ? null : clampInt(maxTokensRaw, 8, 8192, 128),
     stream: $('#stream').checked,
   };
@@ -1672,7 +1686,7 @@ function computeStats() {
     failed: finished.length - ok.length,
     queued: Math.max(0, state.total - finished.length - state.inflight.size),
     elapsed,
-    rps: elapsed > 0 ? finished.length / elapsed : 0,
+    rps: elapsed > 0 ? ok.length / elapsed : 0,
     p50: pct(latencies, 0.5),
     p95: pct(latencies, 0.95),
   };
@@ -1819,7 +1833,7 @@ function renderLegend() {
 }
 
 function renderExports() {
-  const hasResults = state.results.length > 0;
+  const hasResults = state.results.length > 0 || (state.suite?.runs || []).some(run => run.done > 0);
   $('#export-json').disabled = !hasResults;
   $('#export-csv').disabled = !hasResults;
   $('#reset-btn').disabled = !hasResults || state.running;
@@ -1892,6 +1906,12 @@ function suiteTable() {
     <p class="hint" style="padding: 10px 12px 2px">${(suite.runs || []).length}/${suite.total} finished \u00b7 ${totalOk} ok \u00b7 ${totalFailed} failed</p>`;
 }
 
+function tokenText(result) {
+  if (Number.isInteger(result.completion_tokens) && !result.tokens_estimated) return fmtNum(result.completion_tokens);
+  const estimate = result.completion_tokens_estimated ?? (result.tokens_estimated ? result.completion_tokens : null);
+  return Number.isInteger(estimate) ? '~'+fmtNum(estimate) : '—';
+}
+
 function requestsTable() {
   const rows = [];
   const startedSeqs = new Set();
@@ -1944,12 +1964,10 @@ function requestsTable() {
     const status = ok
       ? `<span class="status-ok">${result.status || 200}</span>`
       : `<span class="status-bad" title="${esc(result.error || '')}">${result.status || 'ERR'}</span>`;
-    const tokens = result.completion_tokens === null || result.completion_tokens === undefined
-      ? '\u2014'
-      : (result.tokens_estimated ? '~' : '') + fmtNum(result.completion_tokens);
-    const preview = ok ? result.preview : (result.error || 'error');
+    const tokens = tokenText(result);
+    const preview = ok ? result.preview : [result.error_kind, result.error_code, result.error, result.preview ? 'partial: '+result.preview : null].filter(Boolean).join(' · ');
     const speed = result.tokens_per_s ? result.tokens_per_s.toFixed(1) : '\u2014';
-    const tokenTitle = `prompt ${fmtNum(result.prompt_tokens)}, completion ${fmtNum(result.completion_tokens)}, total ${fmtNum(result.total_tokens)}`;
+    const tokenTitle = `prompt ${fmtNum(result.prompt_tokens)}, actual completion ${fmtNum(result.completion_tokens)}, estimate ${fmtNum(result.completion_tokens_estimated)}, source ${result.usage_source || "unavailable"}, heartbeats ${result.heartbeat_count ?? 0}, DONE ${result.stream_done ?? "n/a"}, headers ${fmtMs(result.response_headers_ms)}, request ID ${result.request_id || "—"}`;
     rows.push(`
       <tr>
         <td class="num">${result.seq}</td>
@@ -1985,7 +2003,7 @@ function groupRows(results) {
   const ok = results.filter((result) => result.ok);
   const latencies = ok.map((result) => result.latency_ms).filter((value) => typeof value === 'number');
   const speeds = ok.map((result) => result.tokens_per_s).filter((value) => typeof value === 'number');
-  const completion = ok.map((result) => result.completion_tokens).filter((value) => typeof value === 'number');
+  const completion = ok.filter(result => !result.tokens_estimated).map((result) => result.completion_tokens).filter((value) => typeof value === 'number');
   return {
     count: results.length,
     ok: ok.length,
@@ -2173,9 +2191,7 @@ function onLatencyHover(event) {
     return;
   }
   const result = nearest.result;
-  const tokens = result.completion_tokens === null || result.completion_tokens === undefined
-    ? '\u2014'
-    : (result.tokens_estimated ? '~' : '') + result.completion_tokens;
+  const tokens = tokenText(result);
   tip.innerHTML = `
     <b>${fmtMs(result.latency_ms)}</b> \u00b7 ${esc(shortModel(result.model))} \u00b7 ${esc(levelLabel(result.level))}<br>
     #${result.seq} \u00b7 ${result.status || (result.ok ? 200 : 'ERR')} \u00b7 ${tokens} tok
@@ -2334,58 +2350,46 @@ function download(filename, text, type) {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
-function exportJson() {
-  if (!state.results.length) return;
-  const payload = {
-    exported_at: new Date().toISOString(),
-    target: $('#base-url').value.trim(),
-    run_id: state.runId,
-    started_at: state.startedAt,
-    finished_at: state.finishedAt,
-    total: state.total,
-    mode: state.mode,
-    duration: state.duration,
-    shape: state.shape,
-    concurrency: state.mode === 'paced' ? state.concurrency : null,
-    arrival_schedule: state.arrivals,
-    stream: state.stream,
-    models: state.runModels,
-    levels: $$('#levels .chip[aria-pressed="true"]').map((chip) => chip.dataset.level),
-    results: state.results,
-    suite: state.suite
-      ? {
-          id: state.suite.id,
-          started_at: state.suite.started_at,
-          finished_at: state.suite.finished_at,
-          cancelled: state.suite.cancelled,
-          tests: state.suite.tests,
-          runs: state.suite.runs,
-        }
-      : null,
-  };
-  download(exportName('json'), JSON.stringify(payload, null, 2), 'application/json');
+async function fetchExport() {
+  const response = await fetch('/api/export', {cache:'no-store'});
+  if (!response.ok) throw Error('Export unavailable');
+  return response.json();
 }
-
+async function exportJson() {
+  try {
+    const payload = await fetchExport();
+    if (!payload.results.length) return;
+    payload.exported_at = new Date().toISOString();
+    download(exportName('json'), JSON.stringify(payload, null, 2), 'application/json');
+  } catch(error) { showError(error.message); }
+}
 const CSV_COLUMNS = [
-  'seq', 'id', 'test_index', 'test_name', 'model', 'model_served', 'level', 'arrival_at',
-  'ok', 'status', 'latency_ms', 'ttft_ms', 'prompt_tokens', 'completion_tokens',
-  'total_tokens', 'tokens_per_s', 'tokens_estimated', 'error', 'request_id', 'started_at',
-  'finished_at', 'preview',
+  'seq','id','run_id','test_index','test_name','seed','plan_sha256','prompt_sha256','prompt_chars','max_tokens',
+  'model','model_served','level','arrival_at','stream','ok','status','error_kind','error_code','sse_error_status',
+  'dispatch_attempts','dispatch_uncertain','stream_done','heartbeat_count','sse_events','finish_reason',
+  'latency_ms','response_headers_ms','first_sse_event_ms','ttft_ms','first_reasoning_ms','last_output_ms',
+  'prompt_tokens','completion_tokens','completion_tokens_estimated','total_tokens','usage_source','usage_warning',
+  'prompt_ms','generation_ms','tokens_per_s','tokens_per_s_source','end_to_end_tokens_per_s','tokens_estimated',
+  'error','request_id','cf_ray','started_at','finished_at','output_chars','preview',
 ];
 
 function csvCell(value) {
   if (value === null || value === undefined) return '';
-  const text = String(value);
+  let text = String(value);
+  if (typeof value === "string" && /^[\s]*[=+@-]/.test(text)) text = "'"+text;
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-function exportCsv() {
-  if (!state.results.length) return;
-  const lines = [CSV_COLUMNS.join(',')];
-  for (const result of state.results) {
-    lines.push(CSV_COLUMNS.map((column) => csvCell(result[column])).join(','));
-  }
-  download(exportName('csv'), lines.join('\n'), 'text/csv');
+async function exportCsv() {
+  try {
+    const payload = await fetchExport();
+    if (!payload.results.length) return;
+    const lines = [CSV_COLUMNS.join(',')];
+    for (const result of payload.results) {
+      lines.push(CSV_COLUMNS.map(column => csvCell(result[column])).join(','));
+    }
+    download(exportName('csv'), lines.join('\n'), 'text/csv');
+  } catch(error) { showError(error.message); }
 }
 
 boot();
