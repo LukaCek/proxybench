@@ -5,7 +5,7 @@ from playwright.sync_api import sync_playwright, expect
 
 html=Path(__file__).resolve().parents[1].joinpath("ui.html").read_text()
 cfg={"base_url":"https://test.invalid/v1","has_env_key":True,"max_requests":500,
-     "models":["local/a","local/b"],"levels":[{"id":"trivial","label":"Trivial","weight":40,"max_tokens":24},
+     "models":["codex-a","codex-b"],"levels":[{"id":"trivial","label":"Trivial","weight":40,"max_tokens":24},
        {"id":"long","label":"Long","weight":10,"max_tokens":400},
        {"id":"context","label":"Context","weight":5,"max_tokens":120}]}
 requests=[]
@@ -41,11 +41,13 @@ with sync_playwright() as p:
     first.locator('[data-mode="paced"]').click()
     first.locator('[data-field="concurrency"]').fill("2")
     first.locator('[data-field="stream"]').check()
+    first.locator('[data-field="reasoning_effort"]').select_option("high")
     page.locator("#add-test").click()
     expect(page.locator("[data-test-editor]")).to_have_count(2)
     second=page.locator("[data-test-editor]").nth(1)
     expect(second.locator('[data-field="total"]')).to_have_value("10")
     second.locator('[data-field="total"]').fill("30")
+    second.locator('[data-field="reasoning_effort"]').select_option("low")
     second.locator('[data-mode="realistic"]').click()
     second.locator('[data-field="duration"]').fill("100")
     second.locator('[data-field="models"] input').nth(1).uncheck()
@@ -66,12 +68,13 @@ with sync_playwright() as p:
     tests=requests[0]["tests"]
     assert tests[0]["total"]==10 and tests[0]["concurrency"]==2
     assert tests[1]["total"]==30 and tests[1]["mode"]=="realistic" and tests[1]["duration"]==100
-    assert tests[1]["models"]==["local/a"] and "context" in tests[1]["levels"]
+    assert tests[1]["models"]==["codex-a"] and "context" in tests[1]["levels"]
     assert all(t["seed"]==42 and t["stream"] for t in tests)
+    assert [t["reasoning_effort"] for t in tests] == ["high", "low"]
     assert all("api_key" not in t for t in tests)
     snapshot.update({"suite":{"id":"suite-test","running":False,"tests":[{"index":0,"name":"Test 1"},{"index":1,"name":"Test 2"}],"runs":[{"index":0,"status":"done"},{"index":1,"status":"done"}]},
-        "results":[{"id":"a","seq":5,"test_index":0,"model":"local/a","level":"trivial","ok":True,"status":200,"preview":"alpha","finished_at":1},
-                   {"id":"b","seq":3,"test_index":1,"model":"local/a","level":"long","ok":True,"status":200,"preview":"beta","finished_at":2}]})
+        "results":[{"id":"a","seq":5,"test_index":0,"model":"codex-a","level":"trivial","ok":True,"status":200,"preview":"alpha","finished_at":1},
+                   {"id":"b","seq":3,"test_index":1,"model":"codex-a","level":"long","ok":True,"status":200,"preview":"beta","finished_at":2}]})
     page.evaluate("""() => { state.suite={...state.suite,id:'suite-test',tests:[{index:0,name:'Test 1'},{index:1,name:'Test 2'}],runs:[],total:2,running:true}; handleEvent({type:'suite_finished',suite_id:'suite-test',runs:[{index:0,status:'done'},{index:1,status:'done'}]}); }""")
     expect(page.locator("#result-test")).to_have_value("all")
     expect(page.locator("#tab-requests")).to_contain_text("alpha")

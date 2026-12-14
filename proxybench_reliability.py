@@ -37,7 +37,7 @@ def prompt_hash(prompt):
 
 def public_config(cfg):
     fields = ("models", "levels", "mix", "assignment", "mode", "duration", "shape",
-              "total", "concurrency", "max_tokens", "timeout", "stream", "seed")
+              "total", "concurrency", "max_tokens", "timeout", "stream", "seed", "reasoning_effort")
     return {"workload_version": WORKLOAD_VERSION, **{k: cfg[k] for k in fields if k in cfg}}
 
 
@@ -57,6 +57,10 @@ def apply_usage(result, usage, content, timings=None):
     result["usage_warning"] = None
     for k in ("prompt_tokens", "completion_tokens", "total_tokens"):
         result[k] = count(usage.get(k))
+    details = usage.get("completion_tokens_details", usage.get("output_tokens_details"))
+    reasoning = count(details.get("reasoning_tokens")) if isinstance(details, dict) else None
+    completion = result["completion_tokens"]
+    result["reasoning_tokens"] = reasoning if completion is None or reasoning is None or reasoning <= completion else None
     if content.strip() and result["completion_tokens"] == 0:
         result["completion_tokens"] = None
         result["usage_warning"] = "zero_completion_tokens_with_output"

@@ -110,6 +110,49 @@ class ReliabilityTests(unittest.TestCase):
         self.assertEqual(out["request_id"],"proxy-id")
         self.assertEqual(out["cf_ray"],"edge-id")
 
+    def test_reasoning_isolated_per_run_and_proxy_evidence(self):
+        class Response(io.BytesIO):
+            status = 200
+
+            def getheader(self, key):
+                return {"content-type": "text/event-stream",
+                        "x-simpleai-reasoning-effort": "xhigh"}.get(key)
+
+        class Connection:
+            def request(self, method, path, body, headers):
+                self.payload = json.loads(body)
+                self.headers = headers
+
+            def getresponse(self):
+                usage = data({"choices": [], "usage": {"completion_tokens": 9,
+                    "completion_tokens_details": {"reasoning_tokens": 4}}})
+                return Response(CONTENT + usage + DONE)
+
+            def close(self):
+                pass
+
+        for effort in ("high", "low", "xhigh"):
+            cfg = self.config(models=["codex"], reasoning_effort=effort)
+            runner = self.runner(cfg)
+            conn = Connection()
+            with patch.object(runner, "_new_conn", return_value=conn):
+                runner._run_task(pb.make_tasks(cfg)[0], cfg, {"conn": None})
+            self.assertEqual(conn.payload["reasoning_effort"], effort)
+            self.assertNotIn("think", conn.payload)
+            self.assertEqual(conn.headers["X-SimpleAI-Diagnostics"], "reasoning")
+            row = runner.results[0]
+            self.assertEqual(row["reasoning_tokens"], 4)
+            self.assertEqual(row["sent_reasoning_effort"], "xhigh")
+            self.assertEqual(row["reasoning_verification"], "match" if effort == "xhigh" else "different")
+            self.assertEqual(rel.public_config(cfg)["reasoning_effort"], effort)
+
+    def test_reasoning_config_validation_before_dispatch(self):
+        with self.assertRaises(pb.ConfigError):
+            self.config(models=["local/a", "codex"], reasoning_effort="high")
+        with self.assertRaises(pb.ConfigError):
+            self.config(models=["codex"], reasoning_effort="hyperlow")
+        self.assertIsNone(self.config()["reasoning_effort"])
+
     def test_one_dispatch_on_connection_reset(self):
         cfg=self.config();r=self.runner(cfg);task=pb.make_tasks(cfg)[0]
         class Connection:
