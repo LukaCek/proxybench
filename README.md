@@ -69,6 +69,21 @@ are migrated into visual test editors when possible.
 
 The local API still accepts a tests array at /api/start for scripted runs.
 
+## Reasoning benchmarks
+
+Select **Reasoning effort** for each test in **Load**. A single test keeps the
+same level for every request. To compare High and Low reproducibly, duplicate
+the test, keep the same model, seed, prompts, token cap and load, then change
+only the effort in the copy. Scripted suites accept `reasoning_effort` for each
+test. Local workers use on/off, not effort levels.
+
+The Requests tab and JSON/CSV separate what ProxyBench requested, what the
+proxy reported sending, and provider-reported reasoning tokens (when offered).
+A different reported effort may be an intentional group override. A missing
+header or token count means **not reported**, not proof of acceptance or zero
+reasoning. SimpleAI's optional response diagnostics also give a request ID
+you can match in its Logs. Other gateways need not support these diagnostics.
+
 ## Queue tests worth trying
 
 - **Burst** - 50 requests all at once. Every request arrives before the proxy can

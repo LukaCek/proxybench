@@ -31,6 +31,22 @@ from urllib.parse import urlparse
 from proxybench_reliability import (parse_seed, prompt_hash, public_config, plan_hash,
     read_sse, read_json_completion, classify_http, send_once, summarize, ResponseFailure)
 
+REASONING_EFFORTS = frozenset(("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"))
+
+
+def reasoning_config(value, models):
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str) or value not in REASONING_EFFORTS | {"on"}:
+        raise ConfigError("Invalid reasoning effort.")
+    local = [m.startswith("local/") for m in models]
+    if value == "on" and not all(local):
+        raise ConfigError("Thinking on is for local workers. Select an effort for cloud models.")
+    if value not in {"on", "none"} and any(local):
+        raise ConfigError("Local workers support thinking on/off, not effort levels. Run cloud and local models separately.")
+    return value
+
+
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 UI_FILE = os.path.join(APP_DIR, "ui.html")
 
@@ -412,6 +428,7 @@ def build_config(raw, insecure=False):
         "timeout": clamp_float(raw.get("timeout"), 5, 600, 600),
         "seed": seed,
         "stream": bool(raw.get("stream")),
+        "reasoning_effort": reasoning_config(raw.get("reasoning_effort"), models),
         "ssl_context": ssl_context,
     }
 
@@ -1084,6 +1101,7 @@ class Runner:
             "prompt_sha256": prompt_hash(task["prompt"]), "started_at": time.time(),
             "arrival_at": task.get("at") if cfg["mode"] == "realistic" else None,
             "stream": cfg["stream"],
+            "requested_reasoning_effort": cfg.get("reasoning_effort"),
         }
         with self.lock:
             self.inflight[task_id] = info
@@ -1099,15 +1117,24 @@ class Runner:
                   "response_headers_ms": None, "first_sse_event_ms": None,
                   "first_reasoning_ms": None, "last_output_ms": None,
                   "heartbeat_count": 0, "sse_events": 0}
-        payload = {"model": task["model"], "stream": cfg["stream"], "think": False,
+        payload = {"model": task["model"], "stream": cfg["stream"],
                    "max_tokens": task["max_tokens"],
                    "messages": [{"role": "user", "content": task["prompt"]}]}
+        effort = cfg.get("reasoning_effort")
+        if task["model"].startswith("local/"):
+            payload["think"] = effort == "on"
+        elif effort:
+            payload["reasoning_effort"] = effort
+        result.update(sent_reasoning_effort=None, reasoning_tokens=None,
+                      reasoning_verification="not_reported" if effort else "not_requested")
+
         if cfg["stream"]:
             payload["stream_options"] = {"include_usage": True}
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         headers = {"Content-Type": "application/json", "Authorization": f"Bearer {cfg['api_key']}",
                    "Accept": "text/event-stream" if cfg["stream"] else "application/json",
                    "Accept-Encoding": "identity", "User-Agent": "proxybench/2.0",
+                   "X-SimpleAI-Diagnostics": "reasoning",
                    "Connection": "close"}
         conn = None
         resp = None
@@ -1126,6 +1153,12 @@ class Runner:
             result["status"] = resp.status
             result["request_id"] = resp.getheader("x-request-id") or resp.getheader("x-proxy-request-id")
             result["cf_ray"] = resp.getheader("cf-ray")
+            reported_effort = resp.getheader("x-simpleai-reasoning-effort")
+            if reported_effort in REASONING_EFFORTS | {"on", "default"}:
+                result["sent_reasoning_effort"] = reported_effort
+                result["reasoning_verification"] = (
+                    "reported" if not effort else "match" if effort == reported_effort else "different"
+                )
             if self.cancelled:
                 raise CancelledError()
             if 200 <= resp.status < 300:

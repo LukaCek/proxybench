@@ -374,6 +374,16 @@ td.preview.failed { color: #e79a9f; }
             </select>
           </label>
           <label class="field"><span>Idle timeout (s)</span><input data-field="timeout" type="number" min="5" max="600" step="5" value="600" /></label>
+          <label class="field"><span>Reasoning effort</span>
+            <select data-field="reasoning_effort">
+              <option value="">Default</option><option value="none">Off (none)</option>
+              <option value="minimal">Minimal</option><option value="low">Low</option>
+              <option value="medium">Medium</option><option value="high">High</option>
+              <option value="xhigh">Extra High</option><option value="max">Max</option>
+              <option value="ultra">Ultra</option><option value="persistent">Persistent</option>
+              <option value="on">On (local only)</option>
+            </select>
+          </label>
           <label class="field"><span>Max tokens</span><input data-field="max-tokens" type="number" min="8" max="8192" step="8" placeholder="per level" /></label>
         </div>
         <details class="advanced-settings"><summary>Advanced</summary><label class="field"><span>Seed</span><input data-field="seed" type="number" min="0" max="4294967295" step="1" value="42" /></label></details>
@@ -758,7 +768,7 @@ const SUITE_KEYS = {
   mix: 'mix',
   assignment: 'assignment', routing: 'assignment',
   stream: 'stream',
-  timeout: 'timeout', seed: 'seed',
+  timeout: 'timeout', seed: 'seed', effort: 'reasoning_effort', 'reasoning-effort': 'reasoning_effort', reasoning_effort: 'reasoning_effort',
   'max-tokens': 'max_tokens', maxtokens: 'max_tokens',
 };
 
@@ -894,6 +904,9 @@ function applySuiteValue(test, rawKey, rawValue) {
       test.assignment = assignment;
       break;
     }
+    case 'reasoning_effort':
+      test.reasoning_effort = value.toLowerCase();
+      break;
     case 'stream':
       test.stream = suiteBool(value);
       break;
@@ -937,7 +950,7 @@ function normalizeJsonTest(item, index) {
   SUITE_MODES.forEach((mode) => {
     if (String(item.mode || '').toLowerCase() === mode) test.mode = mode;
   });
-  for (const key of ['total', 'concurrency', 'duration', 'timeout', 'max_tokens', 'stream', 'seed']) {
+  for (const key of ['total', 'concurrency', 'duration', 'timeout', 'max_tokens', 'stream', 'seed', 'reasoning_effort']) {
     if (item[key] !== undefined && item[key] !== null) test[key] = item[key];
   }
   if (item.requests !== undefined && test.total === undefined) test.total = item.requests;
@@ -1002,6 +1015,7 @@ function readEditor(editor) {
     seed:value('seed') === '' ? 42 : Number(value('seed')),
     max_tokens:value('max-tokens').trim()==='' ? null : clampInt(value('max-tokens'),8,8192,128),
     stream:field(editor,'stream').checked,
+    reasoning_effort:value('reasoning_effort') || null,
   };
 }
 
@@ -1014,8 +1028,9 @@ function writeEditor(editor,cfg) {
     const chosen=new Set(cfg.levels);
     $$('.chip',field(editor,'levels')).forEach(chip=>chip.setAttribute('aria-pressed',String(chosen.has(chip.dataset.level))));
   }
-  for(const name of ['mix','assignment','duration','shape','total','concurrency','timeout','seed']) {
-    if (cfg[name] !== undefined && cfg[name] !== null) field(editor,name).value=cfg[name];
+  for(const name of ['mix','assignment','duration','shape','total','concurrency','timeout','seed','reasoning_effort']) {
+    if (name === 'reasoning_effort') field(editor,name).value=cfg[name] || '';
+    else if (cfg[name] !== undefined && cfg[name] !== null) field(editor,name).value=cfg[name];
   }
   if (cfg.mode && SUITE_MODES.includes(cfg.mode)) setMode(cfg.mode,editor);
   if (cfg.mode===undefined && cfg.burst===false) setMode('paced',editor);
@@ -1485,7 +1500,7 @@ function collectConfig(probe,editor=firstEditor()) {
     concurrency:config.mode==='paced'?Math.min(config.total,config.concurrency):0,
     duration:config.mode==='realistic'?config.duration:0,
     shape:config.mode==='realistic'?config.shape:'mixed'};
-  if(probe) return {...normalized,models:[config.models[0]],levels:['trivial'],mode:'paced',total:1,concurrency:1,duration:0,shape:'mixed',max_tokens:32};
+  if(probe) return {...normalized,models:[config.models[0]],levels:['trivial'],mode:'paced',total:1,concurrency:1,duration:0,shape:'mixed',max_tokens:config.reasoning_effort && config.reasoning_effort !== 'none' ? 512 : 32};
   return normalized;
 }
 
@@ -1914,6 +1929,7 @@ function requestsTable() {
           <td class="num">${seqLabel({...item,test_index:state.activeTest?.index})}</td>
           <td class="model-cell"><span class="model-dot" style="--c:${colorFor(item.model)};display:inline-block;margin-right:6px"></span>${esc(shortModel(item.model))}</td>
           <td><span class="level-tag">${esc(levelLabel(item.level))}</span></td>
+          <td>—</td>
           <td><span class="status-wait">scheduled</span></td>
           <td class="num">\u2014</td>
           <td class="num">\u2014</td>
@@ -1931,6 +1947,7 @@ function requestsTable() {
         <td class="num">${seqLabel(item)}</td>
         <td class="model-cell"><span class="model-dot" style="--c:${colorFor(item.model)};display:inline-block;margin-right:6px"></span>${esc(shortModel(item.model))}</td>
         <td><span class="level-tag">${esc(levelLabel(item.level))}</span></td>
+        <td>${esc(item.requested_reasoning_effort || 'default')}</td>
         <td><span class="status-run">running</span></td>
         <td class="num">\u2014</td>
         <td class="num">\u2014</td>
@@ -1949,12 +1966,17 @@ function requestsTable() {
     const tokens = tokenText(result);
     const preview = ok ? result.preview : [result.error_kind, result.error_code, result.error, result.preview ? 'partial: '+result.preview : null].filter(Boolean).join(' · ');
     const speed = result.tokens_per_s ? result.tokens_per_s.toFixed(1) : '\u2014';
+    const reasonLabel = result.requested_reasoning_effort || 'default';
+    const reasonSent = result.sent_reasoning_effort || 'not reported';
+    const reasonTitle = `Requested: ${reasonLabel}; reported as sent: ${reasonSent}; reasoning tokens: ${fmtNum(result.reasoning_tokens)}`;
     const tokenTitle = `prompt ${fmtNum(result.prompt_tokens)}, actual completion ${fmtNum(result.completion_tokens)}, estimate ${fmtNum(result.completion_tokens_estimated)}, source ${result.usage_source || "unavailable"}, heartbeats ${result.heartbeat_count ?? 0}, DONE ${result.stream_done ?? "n/a"}, headers ${fmtMs(result.response_headers_ms)}, request ID ${result.request_id || "—"}`;
     rows.push(`
       <tr>
         <td class="num" title="${esc(result.test_name||'')}">${seqLabel(result)}</td>
         <td class="model-cell" title="${esc(result.model)}"><span class="model-dot" style="--c:${colorFor(result.model)};display:inline-block;margin-right:6px"></span>${esc(shortModel(result.model))}</td>
         <td><span class="level-tag">${esc(levelLabel(result.level))}</span></td>
+        <td title="${esc(reasonTitle)}">${esc(reasonLabel)} → ${esc(reasonSent)}
+          ${Number.isInteger(result.reasoning_tokens) ? `<small> · ${fmtNum(result.reasoning_tokens)} tokens</small>` : ''}</td>
         <td>${status}</td>
         <td class="num" title="total round trip">${fmtMs(result.latency_ms)}</td>
         <td class="num" title="time to first token (streaming only)">${result.ttft_ms === null || result.ttft_ms === undefined ? '\u2014' : fmtMs(result.ttft_ms)}</td>
@@ -1965,15 +1987,15 @@ function requestsTable() {
   }
 
   if (!rows.length) {
-    rows.push('<tr class="empty-row"><td colspan="9">No requests yet. Set a load and run a test.</td></tr>');
+    rows.push('<tr class="empty-row"><td colspan="10">No requests yet. Set a load and run a test.</td></tr>');
   } else if (finished.length > 400) {
-    rows.push(`<tr class="empty-row"><td colspan="9">Showing the latest 400 of ${finished.length} finished requests.</td></tr>`);
+    rows.push(`<tr class="empty-row"><td colspan="10">Showing the latest 400 of ${finished.length} finished requests.</td></tr>`);
   }
 
   return `
     <table>
       <thead><tr>
-        <th class="num">${showTest?'Test.req':'#'}</th><th>Model</th><th>Level</th><th>Status</th>
+        <th class="num">${showTest?'Test.req':'#'}</th><th>Model</th><th>Level</th><th>Reasoning</th><th>Status</th>
         <th class="num">Latency</th><th class="num">TTFT</th><th class="num">Tokens</th>
         <th class="num">Tok/s</th><th>Response</th>
       </tr></thead>
@@ -2347,7 +2369,7 @@ async function exportJson() {
 }
 const CSV_COLUMNS = [
   'seq','id','run_id','test_index','test_name','seed','plan_sha256','prompt_sha256','prompt_chars','max_tokens',
-  'model','model_served','level','arrival_at','stream','ok','status','error_kind','error_code','sse_error_status',
+  'model','model_served','level','requested_reasoning_effort','sent_reasoning_effort','reasoning_verification','reasoning_tokens','arrival_at','stream','ok','status','error_kind','error_code','sse_error_status',
   'dispatch_attempts','dispatch_uncertain','stream_done','heartbeat_count','sse_events','finish_reason',
   'latency_ms','response_headers_ms','first_sse_event_ms','ttft_ms','first_reasoning_ms','last_output_ms',
   'prompt_tokens','completion_tokens','completion_tokens_estimated','total_tokens','usage_source','usage_warning',
